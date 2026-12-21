@@ -35,7 +35,7 @@ internal record Release(Version Version, string Url, long Size, string Digest)
         return new(version,url,size,hash[7..]);
     }
 
-    internal static async Task<Release> Check(CancellationToken token) => Parse(await Local.Fetch(Latest,token));
+    internal static async Task<Release> Check(CancellationToken token) => Parse(await Local.Fetch(Latest,token,18));
 
     internal async Task Download(string path,CancellationToken token)
     {
@@ -93,9 +93,7 @@ internal sealed partial class Dashboard
         DirectoryInfo? stage=null;
         try
         {
-            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
-            timeout.CancelAfter(TimeSpan.FromMinutes(3));
-            var result=await Release.Check(timeout.Token);
+            var result=await Release.Check(cancel);
             if(cancel.IsCancellationRequested) return;
             if(result.Version<=Release.Current) { MessageBox.Show(owner,$"已是最新版本 {Release.Current}。","检查更新");return; }
             if(MessageBox.Show(owner,$"发现 MonoGuard {result.Version}。下载并校验后会保留旧版备份，替换当前程序。退出并重新打开后生效。继续？",
@@ -104,6 +102,8 @@ internal sealed partial class Dashboard
             stage=Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(current)!,".MonoGuard-"+Guid.NewGuid().ToString("N")));
             var zip=Path.Combine(stage.FullName,"update.zip");
             button.Text="正在下载…";
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            timeout.CancelAfter(TimeSpan.FromMinutes(15));
             await result.Download(zip,timeout.Token);
             timeout.Token.ThrowIfCancellationRequested();
             result.Install(zip,current);

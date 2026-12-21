@@ -140,10 +140,10 @@ public static class Local
     }
 
     // Keep the lookup address out of process listings and curl diagnostics.
-    public static ProcessStartInfo Curl()
+    public static ProcessStartInfo Curl(int seconds=7)
     {
         var psi = SystemTool("curl.exe","-q","-fs","--proxy","http://127.0.0.1:7078",
-            "--noproxy","","--proto","=https","--max-time","7","--max-filesize","32768",
+            "--noproxy","","--proto","=https","--max-time",seconds.ToString(System.Globalization.CultureInfo.InvariantCulture),"--max-filesize","32768",
             "--write-out","\n%{http_code}","--config","-");
         foreach (var key in psi.Environment.Keys.ToArray())
             if (key.EndsWith("proxy",StringComparison.OrdinalIgnoreCase) || key is "SSLKEYLOGFILE" or "CURL_CA_BUNDLE")
@@ -151,12 +151,12 @@ public static class Local
         return psi;
     }
 
-    public static async Task<string> Fetch(string url,CancellationToken token)
+    public static async Task<string> Fetch(string url,CancellationToken token,int seconds=7)
     {
         token.ThrowIfCancellationRequested();
-        using var p = Process.Start(Curl())!;
+        using var p = Process.Start(Curl(seconds))!;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(9500);
+        timeout.CancelAfter(seconds*1000+2500);
         try
         {
             await p.StandardInput.WriteLineAsync($"url = \"{url}\"");

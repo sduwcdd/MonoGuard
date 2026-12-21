@@ -238,7 +238,7 @@ function chromeFinding(state,policy) {
     return policy?'本机检测通过':'请启用 Chrome UDP 限制';
 }
 
-var currentVersion='0.6.0';
+var currentVersion='0.6.1';
 var latestRelease='https://api.github.com/repos/sduwcdd/MonoGuard/releases/latest';
 function macRelease(json) {
     var item=JSON.parse(json), tag=item.tag_name;
@@ -452,7 +452,7 @@ function run(argv) {
         note(/\/ ?100$/.test(purityText)?'已查询 IPRisk 公开评分':'IP纯净度 · '+purityText);
     }
     function checkUpdate() {
-        var body=read(fetch(latestRelease));
+        var body=read(launch('/usr/bin/curl',curlArgs.concat(['--max-time','18']),'url = "'+latestRelease+'"\n'));
         if(!/\n200$/.test(body)) throw Error('update');
         return macRelease(body.slice(0,-4));
     }
@@ -784,7 +784,7 @@ function run(argv) {
         var saved=false;
         try {
             var args=curlArgs.concat(['--location','--max-redirs','3','--proto-redir','=https',
-                '--max-time','60','--max-filesize',String(release.size),'--output',zip]);
+                '--max-time','90','--max-filesize',String(release.size),'--output',zip]);
             var result=read(launch('/usr/bin/curl',args,'url = "'+release.url+'"\n'));
             if(result!=='200' || Number(ObjC.unwrap(fm.attributesOfItemAtPathError(zip,null).objectForKey('NSFileSize')))!==release.size ||
                cmd('/usr/bin/shasum',['-a','256',zip]).split(' ')[0]!==release.hash) throw Error('digest');

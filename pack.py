@@ -5,13 +5,13 @@ import zipfile
 from xml.etree import ElementTree
 from pathlib import Path
 
-dist = Path("dist/0.6.0")
+dist = Path("dist/0.6.1")
 readme = Path("README.md")
 checksums = []
 
 
 def pack(name, files):
-    dest = dist / ("MonoGuard-0.6.0-" + name + ".zip")
+    dest = dist / ("MonoGuard-0.6.1-" + name + ".zip")
     with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         z.write(readme, "README.md")
         for path, member in files:

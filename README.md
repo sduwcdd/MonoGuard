@@ -1,4 +1,4 @@
-# MonoGuard 0.6.0 ｜ 本机网络与时区
+# MonoGuard 0.6.1 ｜ 本机网络与时区
 
 MonoGuard 帮助检查本机代理、跟随 ChatGPT 出口调整时区和网页语言。自 0.5.0 起已移除断线保护，不会在代理失效时阻止其他程序联网。若曾在旧版开启过系统过滤，请先用旧版的“关闭保护”撤销。新版不修改旧规则。
 
@@ -12,7 +12,7 @@ MonoGuard 帮助检查本机代理、跟随 ChatGPT 出口调整时区和网页�
 
 确认更新后，应用经指定本机代理下载发行包，核对 GitHub 返回的 SHA-256、文件大小及应用版本后在原位置替换。请完整退出应用，再从原位置打开。Windows 在旁边保留带旧版本号的 .bak 文件，Mac 在同目录 MonoGuard-backup 开头的文件夹中保留 previous.app。需回退时先退出应用，把新版移到别处，再将备份改回原名。
 
-应用目录需允许当前用户写入。检查或更新失败时，可从发布页手动下载，并核对 SHA256SUMS.txt。两端都不会在启动时自动更新。请只信任 sduwcdd/MonoGuard 的正式发行包。
+应用目录需允许当前用户写入。Windows 下载最多等待 15 分钟，关闭设置窗口可取消下载。检查或更新失败时，可从发布页手动下载，并核对 SHA256SUMS.txt。两端都不会在启动时自动更新。请只信任 sduwcdd/MonoGuard 的正式发行包。
 
 ## 选一个包
 
@@ -89,7 +89,7 @@ ProxyBridge 是现有底层，MonoGuard 不安装驱动。本机诊断只读检�
 
 ## 构建与验证
 
-源码目录中用 PowerShell 7.4+ 运行 `pwsh -NoProfile -File .\build.ps1`。需要 .NET 8 SDK、本地已缓存的 Windows x64 桌面运行包与 ILLink 工具包、Node.js 18+、Python 3.10+。脚本仅使用本地源，执行双端逻辑测试、双版本构建、只读检查及离屏渲染，再打包至 dist/0.6.0 并校验归档。测试不写真实时区或过滤规则。应用正常运行无需开发工具。
+源码目录中用 PowerShell 7.4+ 运行 `pwsh -NoProfile -File .\build.ps1`。需要 .NET 8 SDK、本地已缓存的 Windows x64 桌面运行包与 ILLink 工具包、Node.js 18+、Python 3.10+。脚本仅使用本地源，执行双端逻辑测试、双版本构建、只读检查及离屏渲染，再打包至 dist/0.6.1 并校验归档。测试不写真实时区或过滤规则。应用正常运行无需开发工具。
 
 两端可运行 `--check-update` 手动检查 GitHub 版本，不执行安装。Windows 可运行 `MonoGuard.exe --check`（只读诊断）或 `--smoke`（启动预览窗口后退出）。图形程序可用 PowerShell 的 Start-Process 重定向标准输出并等待退出。`--probe` 会按上述约定经代理发起一次真实查询，绝不切换时区。构建脚本不执行此项。
 
