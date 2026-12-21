@@ -23,6 +23,19 @@ harness=r"""
         root=argv[1]+'/';defaultsFile=root+'Application Support/MonoGuard/startup.json';
         beginStartup(startupOptions());
         check(!g.enabled && !g.auto && !lang,'read only');
+        local=function(){return {proxy:'test',link:'online',zone:'Asia/Shanghai'};};
+        ['quiet','missing','failed','delayed'].forEach(function(phase){
+            last=null;next=0;state='pending';
+            browser=phase==='delayed'?launch('/bin/cat',[],null,true):
+                phase==='failed'?launch('/usr/bin/false',[]):launch('/usr/bin/printf',[phase]);
+            if(phase!=='delayed') browser.task.waitUntilExit;
+            tick();
+            if(phase==='delayed') {
+                check(last && state==='pending','delayed start');
+                send(browser.input,'quiet');browser.input.closeFile;browser.task.waitUntilExit;tick();
+            }
+            check(last && !browser && state===(phase==='delayed'?'quiet':phase),'early browser '+phase);
+        });
         var checks=0,original=startCheck;
         startCheck=function(){checks++;};
         beginStartup({version:1,checks:true});

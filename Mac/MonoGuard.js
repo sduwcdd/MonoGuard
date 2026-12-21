@@ -827,7 +827,11 @@ function run(argv) {
     function tick() {
         if (suspended) return;
         if (copyUntil && now()>=copyUntil) { title(ui.copy,'复制诊断信息',teal);copyUntil=0; }
-        if (browser && !running(browser)) {finishCheck();update();}
+        if (browser && !running(browser)) {
+            finishCheck();
+            // A startup probe can finish before the first local snapshot exists.
+            if(last) update();
+        }
         if (lang && langMessage.indexOf('请按 ⌘Q')===0 && !browserOpen()) next=0;
         if (watcher && !running(watcher)) watcher=null;
         if (argv[0]==='--smoke' && timer && ++smokeTicks===2) { window.close; return; }
