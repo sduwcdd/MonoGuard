@@ -65,7 +65,7 @@ function badgeScore(ip,svg) {
 function verify(exit,body) {
     var info = JSON.parse(body);
     if (exit.ip!==address(info.ip) || exit.country!==info.country || typeof info.timezone!=='string' ||
-        !/^[A-Za-z0-9_+-]+(\/[A-Za-z0-9_+-]+)+$/.test(info.timezone)) throw Error('mismatch');
+        !/^(?:UTC|GMT|[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)+)$/.test(info.timezone)) throw Error('mismatch');
     return {ip:exit.ip,country:exit.country,zone:info.timezone};
 }
 function describe(e) { return e.country+'   ·   '+e.zone+'   ·   IPv'+(e.ip.indexOf(':')>=0?'6':'4'); }
@@ -193,7 +193,7 @@ function languages(text) {
         });
     }
     var local=values(doc.intl,0),account=values(doc.account_values && doc.account_values.intl,1);
-    if(local.indexOf(null)>=0) throw Error('local');
+    if(local[1]===null) throw Error('local');
     return {fields:fields,local:local,account:account};
 }
 function validLanguage(v) { return typeof v==='string' && /^[a-zA-Z0-9, _-]{0,2048}$/.test(v); }
@@ -201,11 +201,14 @@ function editLanguage(text,saved,useUS,approval) {
     var p=languages(text), patches=[], us='en-US,en,zh-CN,zh';
     function same(a,b) {return JSON.stringify(a)===JSON.stringify(b);}
     function target(a) {return a.map(function(v){return v===null?null:us;});}
-    function valid(a,optional) {
-        return Array.isArray(a) && a.length===2 && a.every(function(v){return (optional && v===null) || validLanguage(v);});
+    function valid(a) {
+        return Array.isArray(a) && a.length===2 && a.every(function(v){return v===null || validLanguage(v);});
     }
     var old=Array.isArray(saved)?{local:saved}:saved || {local:p.local};
-    if(!valid(old.local,false) || (old.account && !valid(old.account,true))) throw Error('backup');
+    if(!valid(old.local) || old.local[1]===null || (old.account && !valid(old.account))) throw Error('backup');
+    // Chrome can derive accept_languages from selected_languages on its next launch.
+    if(old.local[0]===null && p.local[0]===us && p.local[1]===us)
+        old.local=[old.local[1],old.local[1]];
     function manual(current,original) {
         return !same(current,target(original)) && (useUS || !same(current,original));
     }
@@ -238,7 +241,7 @@ function chromeFinding(state,policy) {
     return policy?'本机检测通过':'请启用 Chrome UDP 限制';
 }
 
-var currentVersion='0.6.1';
+var currentVersion='0.6.2';
 var latestRelease='https://api.github.com/repos/sduwcdd/MonoGuard/releases/latest';
 function macRelease(json) {
     var item=JSON.parse(json), tag=item.tag_name;
@@ -263,7 +266,7 @@ if (typeof module!=='undefined') module.exports={currentVersion,macRelease,accep
 function run(argv) {
     ObjC.import('Cocoa');
     var fm=$.NSFileManager.defaultManager, g=new Guard(), app, window, delegate, timer;
-    var job=null, write=null, watcher=null, event=false, suspended=false, next=0, nextAudit=0;
+    var job=null, write=null, syncedZone='', watcher=null, event=false, suspended=false, next=0, nextAudit=0;
     var records=['本机检查完成'], checkedAt='', healthText='', detail=false, copyUntil=0, testing=argv[0]==='--render';
     function note(text) { records.push(text); if (records.length>4) records.shift(); }
     var ui={}, report='', feedback='', chosen=null, last=null, smokeTicks=0;
@@ -297,10 +300,16 @@ function run(argv) {
         try { cmd('/usr/bin/nc',['-z','-G','1','127.0.0.1',String(n)]); return true; }
         catch (_) { return false; }
     }
+    var zoneAliases={'Asia/Kolkata':'Asia/Calcutta','US/Eastern':'America/New_York','Etc/UTC':'GMT','UTC':'GMT'};
+    function systemZone(zone) {
+        // macOS still lists Calcutta and New_York for some IANA aliases. Match the OS spelling.
+        var alias=zoneAliases[zone];
+        return alias && $.NSTimeZone.knownTimeZoneNames.containsObject($(alias)) ? alias : zone;
+    }
     function local() {
         var http=port(8118), proxy=optional('/usr/sbin/scutil',['--proxy']);
         var zone=optional('/usr/bin/readlink',['/etc/localtime']).split('/zoneinfo/').pop();
-        return {proxy:proxy,link:classify(proxy,http),http:http,socks:port(8119),zone:zone || '未知'};
+        return {proxy:proxy,link:classify(proxy,http),http:http,socks:port(8119),zone:systemZone(zone) || '未知'};
     }
     function health(s) {
         return '127.0.0.1     HTTP 8118 '+(s.http?'可连接':'不可连接')+'     SOCKS 8119 '+(s.socks?'可连接':'不可连接')+
@@ -384,9 +393,13 @@ function run(argv) {
         g.reset();
         if (job && running(job.p)) job.p.task.terminate;
         job=null;
-        if (write) {
+        // Revocation must not lose the pending authorization or permit a second prompt.
+        if (write && !write.revoked) {
+            write.revoked=true;
+            g.auto=false;
             optional('/bin/rmdir',[write.dir]);
-            write=null;
+            feedback='授权已撤销，请取消旧弹窗';
+            note('已停止时区跟随，未重试授权');
         }
         next=0;
     }
@@ -481,6 +494,7 @@ function run(argv) {
             }
             var result=verify(job.exit,body);
             if (!fm.fileExistsAtPath('/usr/share/zoneinfo/'+result.zone)) throw Error('zone');
+            result.zone=systemZone(result.zone);
             value=result;
         } catch (_) { value=null; }
         g.finish(job,value,now());
@@ -504,40 +518,72 @@ function run(argv) {
     function apply(zone,manualHome) {
         var s=local();
         if (s.zone===zone) { feedback='当前已是 '+zone; return; }
-        if (write || !/^[A-Za-z0-9_+-]+(\/[A-Za-z0-9_+-]+)+$/.test(zone) ||
+        if (write || (zone!=='GMT' && !/^[A-Za-z0-9_+-]+(\/[A-Za-z0-9_+-]+)+$/.test(zone)) ||
             !fm.fileExistsAtPath('/usr/share/zoneinfo/'+zone)) throw Error('zone');
         if (!manualHome && (event || !last || last.proxy!==s.proxy || s.link!==g.link ||
             (s.link==='online' && (!g.value || zone!==g.value.zone || now()>=g.next)) ||
             (s.link!=='online' && zone!==g.target(now())))) { cancel(); return; }
-        var dir=cmd('/usr/bin/mktemp',['-d','/tmp/MonoGuard.XXXXXXXX']);
-        if (!/^\/tmp\/MonoGuard\.[A-Za-z0-9]{8}$/.test(dir)) throw Error('permit');
         var expiry=Math.floor(Math.min(now()+40,manualHome || s.link==='off'?Infinity:g.next));
-        var shell='set -e\n/usr/sbin/systemsetup -listtimezones | /usr/bin/grep -Fxq -- '+zone+'\n';
+        // Validate against Foundation before prompting. systemsetup's printed list is not a machine-readable API.
+        if(!ObjC.unwrap($.NSTimeZone.timeZoneWithName($(zone)).name)) {
+            g.auto=false;feedback='系统不支持该时区';note(feedback);return;
+        }
+        var shell='test -f /usr/share/zoneinfo/'+zone+' || exit 40\n';
         if (!manualHome) {
             var hash=read(launch('/sbin/md5',['-q'],s.proxy+'\n'));
             if (!/^[0-9a-f]{32}$/.test(hash)) throw Error('status');
-            shell+='test "$(/usr/sbin/scutil --proxy | /sbin/md5 -q)" = '+hash+'\n';
-            if (s.link==='online') shell+='/usr/bin/nc -z -G 1 127.0.0.1 8118\n';
+            shell+='test "$(/usr/sbin/scutil --proxy | /sbin/md5 -q)" = '+hash+' || exit 41\n';
+            if (s.link==='online') shell+='/usr/bin/nc -z -G 1 127.0.0.1 8118 || exit 42\n';
         }
-        shell+='test "$(/bin/date +%s)" -lt '+expiry+'\nkill -0 '+$.NSProcessInfo.processInfo.processIdentifier+
-            '\ntest -d '+dir+'\n/usr/sbin/systemsetup -settimezone '+zone;
-        var script='do shell script "'+shell.replace(/"/g,'\\"')+'" with administrator privileges';
-        write={dir:dir,zone:zone,home:manualHome,p:launch('/usr/bin/osascript',['-e',script])};
-        feedback='等待系统授权，请在 40 秒内确认。';
+        var dir=cmd('/usr/bin/mktemp',['-d','/tmp/MonoGuard.XXXXXXXX']);
+        if (!/^\/tmp\/MonoGuard\.[A-Za-z0-9]{8}$/.test(dir)) throw Error('permit');
+        shell+='test "$(/bin/date +%s)" -lt '+expiry+' || exit 43\nkill -0 '+$.NSProcessInfo.processInfo.processIdentifier+
+            ' || exit 44\ntest -d '+dir+' || exit 45\n/usr/sbin/systemsetup -settimezone '+zone+' >/dev/null 2>&1 || exit 46';
+        // tzlinkd may publish /etc/localtime after systemsetup exits. Require two matching samples.
+        var aliases=Object.keys(zoneAliases).map(function(name) {
+            return name+') z='+systemZone(name)+';;';
+        }).join(' ');
+        shell+='\nwait_zone() { i=0; hits=0; while [ "$i" -lt 20 ]; do '+
+            'z=$(/usr/bin/readlink /etc/localtime); z=${z##*/zoneinfo/}; case "$z" in '+aliases+' esac; '+
+            'if [ "$z" = "$1" ]; then hits=$((hits+1)); else hits=0; fi; '+
+            '[ "$hits" -eq 2 ] && return 0; /bin/sleep 0.25; i=$((i+1)); done; return 1; }\nwait_zone '+zone+' || exit 47';
+        var script='try\ndo shell script "'+shell.replace(/"/g,'\\"')+'" with administrator privileges\n'+
+            'return "OK"\non error number n\nreturn "ERR:" & (n as string)\nend try';
+        try {
+            write={dir:dir,zone:zone,home:manualHome,expiry:expiry,p:launch('/usr/bin/osascript',['-e',script])};
+        } catch(e) { optional('/bin/rmdir',[dir]);throw e; }
+        feedback='请在系统弹窗中确认时区变更';
+        note('正在等待时区授权');
     }
     function finishWrite() {
         var w=write;
-        if (!w || running(w.p)) return;
+        if (!w) return;
+        if (running(w.p)) {
+            // The shell checks expiry before writing. Let an accepted write finish its bounded readback.
+            if (!w.revoked && now()>=w.expiry+8) {
+                cancel();
+                feedback='授权超时，请取消旧弹窗';
+            }
+            return;
+        }
         write=null;
         optional('/bin/rmdir',[w.dir]);
-        try {
-            read(w.p);
-            if (local().zone!==w.zone) throw Error('verify');
-            feedback='系统时区已更新';note(feedback);
-        } catch (_) {
-            g.auto=false;
-            feedback='切换失败，自动跟随已停';note('授权取消、状态变化或写入失败，请检查权限');
+        if(w.revoked) {
+            feedback='授权已撤销，跟随已停止';
+            return;
         }
+        var status='';
+        try { status=read(w.p); } catch (_) {}
+        if(status==='OK' && local().zone===w.zone) {
+            if(g.auto) syncedZone=w.zone;
+            feedback='系统时区已更新';
+        } else {
+            g.auto=false;
+            feedback=({'ERR:-128':'已取消系统授权','ERR:40':'系统缺少时区文件','ERR:41':'代理状态已变化',
+                'ERR:42':'本机代理端口失联','ERR:43':'授权已超时','ERR:44':'原进程已退出','ERR:45':'本次授权已撤销',
+                'ERR:46':'系统未能写入时区','ERR:47':'时区未生效，请检查自动设置','OK':'系统时区未保持，请检查自动设置'})[status] || '授权未完成，请检查管理员权限';
+        }
+        note(feedback);
     }
 
 
@@ -553,7 +599,7 @@ function run(argv) {
     function changed() {
         if (!watcher) return;
         try {
-            if (watcher.output.availableData.length===0) { watcher=null; return; }
+            if (Number(watcher.output.availableData.length)===0) { watcher=null; return; }
             event=true;
             watcher.output.waitForDataInBackgroundAndNotify;
         } catch (_) { watcher=null; }
@@ -648,7 +694,7 @@ function run(argv) {
                 var consent=editLanguage(decode(fm.contentsAtPath(profile.path)),null,true).consent;
                 if(consent && !alert('该配置另有账号网页语言，可能同步到其他设备。允许同时调整并在停用时恢复？',true)) return;
                 profile.approval=consent;
-            } catch (_) {alert('无法确认语言偏好，请检查所选配置。',false);return;}
+            } catch (e) {alert(e.message==='local'?'请先在浏览器设置中添加首选网页语言，再重试。':'无法确认语言偏好，请检查所选配置。',false);return;}
         }
         lang=profile;followLang=answer===1001;langMessage='等待核验出口';
         next=0;tick();feedback=langMessage;update();
@@ -657,22 +703,23 @@ function run(argv) {
         if (suspended) return;
         if (copyUntil && now()>=copyUntil) { title(ui.copy,'复制诊断信息',teal);copyUntil=0; }
         if (browser && !running(browser)) {finishCheck();update();}
-        if (lang && langMessage.indexOf('请完全退出')===0 && !$.NSRunningApplication.runningApplicationsWithBundleIdentifier(lang.id).count) next=0;
+        if (lang && langMessage.indexOf('请完全退出')===0 && Number($.NSRunningApplication.runningApplicationsWithBundleIdentifier(lang.id).count)===0) next=0;
         if (watcher && !running(watcher)) watcher=null;
         if (argv[0]==='--smoke' && timer && ++smokeTicks===2) { window.close; return; }
         try {
             var t=now();
             if(scoreUntil && (t>=scoreUntil || t<scoreUntil-300)) {clearPurity();update();}
             if (!event && t<next && (!scoreJob || (scoreJob.p && running(scoreJob.p) && t>=scoreJob.start && t-scoreJob.start<32)) && (!job || (running(job.p) && t>=job.start && t-job.start<20)) &&
-                (!write || running(write.p)) && !(g.enabled && g.link==='online' && !job && t>=g.next)) return;
+                (!write || (running(write.p) && (write.revoked || t<write.expiry+8))) && !(g.enabled && g.link==='online' && !job && t>=g.next)) return;
             finishWrite();
             var s=local();
-            if (event || (last && (last.proxy!==s.proxy || last.link!==s.link))) {
+            // scutil can notify without a change. Only a new snapshot invalidates a pending write.
+            event=false;
+            if (last && (last.proxy!==s.proxy || last.link!==s.link)) {
                 if (!write || !write.home) cancel();
                 clearPurity();
                 expires=0;dirty=!!browser;state=browser?'pending':'idle';
                 if(detail) startCheck();
-                event=false;
             }
             last=s;
             g.observe(s.link,t);
@@ -680,7 +727,14 @@ function run(argv) {
             pollPurity(now());
             checkLang();
             var target=g.target(now());
-            if (!write && target && target!==s.zone && s.zone!=='未知') apply(target,false);
+            if (!write && target && s.zone!=='未知') {
+                if(target===s.zone) syncedZone=target;
+                else if(target===syncedZone) {
+                    g.auto=false;
+                    feedback='系统时区被改回，跟随已停';
+                    note('请检查系统设置中的自动时区，再重新开启跟随');
+                } else apply(target,false);
+            }
             next=t+(s.link==='off' && g.auto && !target?5:15);
             if (t>=nextAudit) { report=diagnostics(); nextAudit=t+60; }
             checkedAt=new Date().toISOString();
@@ -700,6 +754,7 @@ function run(argv) {
         try {
             var id=Number(sender.tag);
             if(id===2) ui.auto.state=g.auto?1:0;
+            if(write && (id===3 || id===4 || (id===2 && !g.auto))) {update();return;}
             if(id===10 || id===18) {
                 if(id===10) detail=!detail;
                 if(detail) {
@@ -727,15 +782,18 @@ function run(argv) {
                 g.enabled=!g.enabled; note(g.enabled?'已开启出口检测':'已停止检测与跟随'); g.auto=false; cancel(); feedback='';
             } else if (id===2) {
                 if (!g.auto && !alert('允许改变整机时区？出口地址将交给 IPinfo。系统代理持续关闭将恢复上海，端口失联保持时区。每次变更可能请求管理员授权。',true)) return;
-                g.auto=!g.auto; note(g.auto?'已开启自动跟随':'已停止自动跟随'); if (g.auto) g.enabled=true;
-                cancel(); feedback='';
+                g.auto=!g.auto; syncedZone='';feedback='';
+                note(g.auto?'已开启自动跟随':'已停止自动跟随');
+                if(g.auto) g.enabled=true;
+                else cancel();
             } else if (id===3) {
                 if (g.value && alert('将整机时区切换到 '+g.value.zone+'？',true)) apply(g.value.zone,false);
             } else if (id===4) {
                 if (!alert('停止跟随和检测，离线恢复整机时区为上海？',true)) return;
                 followLang=g.enabled=g.auto=false; cancel(); apply('Asia/Shanghai',true);
             } else if (id===5) {
-                cancel(); nextAudit=0; feedback='';note('已刷新本机状态');
+                if(!write) {cancel();feedback='';}
+                nextAudit=0;note('已刷新本机状态');
             } else if (id===7) {
                 var dialog=$.NSOpenPanel.openPanel;
                 dialog.allowedFileTypes=$(['json','pbprofile']);
@@ -961,7 +1019,7 @@ function run(argv) {
         return 'MonoGuard '+currentVersion+' · macOS '+version+'\n本机检测  '+checkedAt+'\n'+
             (last?states[last.link]:'状态未知')+'    '+healthText+'\n出口检测  '+
             (g.failed?'查询失败':!g.enabled?'未开启':g.value?'已核验地区':'等待核验')+
-            '    自动跟随  '+(g.auto?'开':'关')+'\n网页语言  '+langMessage+'\nChrome 隔离检测  '+finding()+
+            '    自动跟随  '+(write?(write.revoked?'已撤销，等待关闭授权框':'等待系统授权'):g.auto?'开':'关')+'\n网页语言  '+langMessage+'\nChrome 隔离检测  '+finding()+
             (state==='quiet'?' · 收集完成，无 UDP 候选，本机未收到探测包':'')+'\n代理变化监视  '+(watcher?'事件与轮询':'仅轮询')+
             '\n近期记录  '+records.join(' / ')+'\n\n'+report;
     }
@@ -1010,7 +1068,7 @@ function run(argv) {
         symbol('logo',detail?'waveform.path.ecg':online?'wifi':'exclamationmark.circle',online||detail?teal:amber);
         place('badge',22,23,55,55);place('logo',33,34,33,32);
         ui.status.stringValue=detail?'连接诊断':({online:'本机代理可用',off:'代理已关闭',lost:'代理连接中断',other:'代理设置不同',unknown:'无法读取代理'})[s.link];
-        ui.hint.stringValue=detail?'浏览器隔离检测 · 未测公网流量':feedback || (g.failed?'查询失败，稍后重试':g.enabled && g.notice && online?'出口已变化，请核对地区':g.auto?'跟随出口调整系统时区':'时区跟随已关闭');
+        ui.hint.stringValue=detail?'浏览器隔离检测 · 未测公网流量':write?(write.revoked?'请取消旧的授权弹窗':'请在系统弹窗中确认时区变更'):feedback || (g.failed?'查询失败，稍后重试':g.enabled && g.notice && online?'出口已变化，请核对地区':g.auto?'跟随出口调整系统时区':'时区跟随已关闭');
         place('status',90,22,width-187,30);place('hint',90,54,width-185,20);
         title(ui.refresh,detail?'返回':'刷新',muted);ui.refresh.tag=detail?10:5;
         symbol('refreshIcon',detail?'arrow.left':'arrow.clockwise',muted);
@@ -1043,6 +1101,8 @@ function run(argv) {
             place('value'+i,start,y+row/2-11,width-start-(detail?38:i===2?93:127),22);
         }
         ui.auto.state=g.auto?1:0;
+        ui.auto.enabled=!write || g.auto;
+        ui.shortcut4.enabled=!write;
         place('auto',width-86,94+row*2.5-13,54,26,!detail);
         title(ui.online,g.enabled?'停止检测':'检测出口',teal,14);
         place('cta',width-120,94+row*0.5-18,86,36,!detail&&!g.enabled);

@@ -40,8 +40,11 @@ with ThreadingHTTPServer(('127.0.0.1',0),Handler) as server,socket.socket() as c
     Thread(target=server.serve_forever,daemon=True).start()
     browsers=[Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")] if mac else [Path(os.environ["ProgramFiles"])/"Google/Chrome/Application/chrome.exe",
                 Path(os.environ["ProgramFiles(x86)"])/"Microsoft/Edge/Application/msedge.exe"]
-    for exe in browsers:
-        if not exe.exists():continue
+    cases=[(b,s) for b in browsers for s in (['selected','selected-account','legacy'] if mac else ['legacy'])]
+    for exe,case in cases:
+        if not exe.exists():
+            if mac: raise FileNotFoundError(exe)
+            continue
         with TemporaryDirectory(dir=Path.cwd() if mac else Path(".tmp").absolute(),ignore_cleanup_errors=True) as name:
             root=Path(name)
             (root/"Profile 1").mkdir()
@@ -51,7 +54,10 @@ with ThreadingHTTPServer(('127.0.0.1',0),Handler) as server,socket.socket() as c
             us={"accept_languages":"en-US,en,zh-CN,zh","selected_languages":"en-US,en,zh-CN,zh"}
             # Chrome 159 reads the account copy even when the local copy is already English.
             data={"intl":zh}
-            if mac or exe.name=="chrome.exe":
+            if case.startswith("selected"):
+                data={"intl":{"selected_languages":"zh-CN"}}
+                if case=="selected-account": data["account_values"]={"intl":zh}
+            elif mac or exe.name=="chrome.exe":
                 data={"intl":us,"account_values":{"intl":zh}}
                 (root/"backup.json").write_text(json.dumps(["zh-CN","zh-CN"] if mac else {"Accept":"zh-CN","Selected":"zh-CN"}),encoding="utf8")
             if mac:
@@ -63,12 +69,15 @@ with ThreadingHTTPServer(('127.0.0.1',0),Handler) as server,socket.socket() as c
     function tick() {"""))
             pref.write_text(json.dumps(data),encoding="utf8")
             for phase,expected in [('before','zh-CN'),('us','en-US'),('restore','zh-CN')]:
+                if phase=='us' and case.startswith("selected"):
+                    # The baseline browser run may create a field missing from the user's profile.
+                    pref.write_text(json.dumps(data),encoding="utf8")
                 if phase!='before':
                     command=['/usr/bin/osascript','-l','JavaScript',test,pref,root/'backup.json',phase] if mac else ['dotnet','tests/bin/Release/net8.0-windows/Tests.dll','--profile',name,phase]
                     subprocess.run(command,check=True)
                 observe(exe,root,expected,closed.getsockname()[1])
                 actual=json.loads(pref.read_bytes())
-                if mac or exe.name=="chrome.exe":
+                if "account_values" in data:
                     assert actual["account_values"]["intl"]["accept_languages"].split(",")[0]==expected
             assert not (root/"backup.json").exists()
     server.shutdown()

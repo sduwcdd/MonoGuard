@@ -6,8 +6,8 @@
 <key>CFBundleName</key><string>MonoGuard</string>
 <key>CFBundleDisplayName</key><string>MonoGuard</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.6.1</string>
-<key>CFBundleVersion</key><string>14</string>
+<key>CFBundleShortVersionString</key><string>0.6.2</string>
+<key>CFBundleVersion</key><string>15</string>
 <key>CFBundleIconFile</key><string>MonoGuard.icns</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

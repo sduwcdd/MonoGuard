@@ -34,4 +34,10 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as d:
     assert backup.exists() and pref.read_text().count('en-US,en,zh-CN,zh')==3
     run('off')
     assert not backup.exists() and pref.read_text()==dual
+    for raw in ('{"intl":{"selected_languages":"zh-CN"}}', dual.replace('"accept_languages":"zh-CN",','')):
+        pref.write_text(raw)
+        run('us','approved')
+        assert backup.exists() and 'en-US,en,zh-CN,zh' in pref.read_text()
+        run('off')
+        assert not backup.exists() and pref.read_text()==raw
     print('Mac isolated preference checks passed')

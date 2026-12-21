@@ -34,6 +34,16 @@ assert(us.text.includes('en-US,en,zh-CN,zh') && us.text.includes('12345678901234
 assert.equal(editLanguage(us.text,us.save,false).text,prefs);
 assert(editLanguage(prefs.replace('zh-CN','fr-FR'),us.save,false).manual);
 assert.throws(()=>editLanguage('{}',null,true));
+const selectedOnly='{"intl":{"selected_languages":"zh-CN"}}';
+const simple=editLanguage(selectedOnly,null,true);
+assert.deepEqual(simple.save.local,[null,'zh-CN']);
+assert.equal(simple.text,'{"intl":{"selected_languages":"en-US,en,zh-CN,zh"}}');
+assert.equal(editLanguage(simple.text,simple.save,false).text,selectedOnly);
+assert(editLanguage(simple.text.replace('en-US,en,zh-CN,zh','de'),simple.save,false).manual);
+assert.throws(()=>editLanguage(simple.text,{local:[null,null]},false));
+const generated=JSON.stringify({intl:{accept_languages:'en-US,en,zh-CN,zh',selected_languages:'en-US,en,zh-CN,zh'}});
+assert.equal(editLanguage(generated,simple.save,false).text,'{"intl":{"accept_languages":"zh-CN","selected_languages":"zh-CN"}}');
+assert(editLanguage(generated.replace('en-US,en,zh-CN,zh','fr'),{local:[null,'zh-CN']},false).manual);
 const dual=prefs.replace('{"intl"', '{"nested":{"intl":{"accept_languages":"de"}},"account_values":{"intl":{"selected_languages":"zh-CN"}},"intl"');
 const approval=editLanguage(dual,null,true).consent;
 assert.deepEqual(approval,[null,'zh-CN']);
@@ -72,6 +82,8 @@ for(const change of [{country:'CN'},{ip:'1.1.1.1'},{timezone:'../../tmp'},{timez
 assert.throws(()=>trace('ip=8.8.8.8\nloc=US\nip=1.1.1.1'));
 const v6=trace('ip=2606:4700::1111\nloc=US');
 assert.equal(verify(v6,JSON.stringify({...info,ip:'2606:4700:0:0:0:0:0:1111'})).ip,v6.ip);
+for (const timezone of ['UTC','GMT','Etc/UTC']) assert.equal(verify(e,JSON.stringify({...info,timezone})).zone,timezone);
+assert.throws(()=>verify(e,JSON.stringify({...info,timezone:'invalid'})));
 const good=verify(e,JSON.stringify(info));
 let g=new Guard();
 g.enabled=true;
