@@ -27,7 +27,8 @@ my $url = "http://$local:".$tcp->sockport.$path;
 $pid = open(my $out, '-|');
 die unless defined $pid;
 if (!$pid) {
-    exec $chrome, qw(--headless=new --no-first-run --no-default-browser-check
+    # This disposable diagnostic profile must not use the login keychain.
+    exec $chrome, qw(--headless=new --use-mock-keychain --no-first-run --no-default-browser-check
         --disable-background-networking --disable-component-update --disable-sync --disable-default-apps
         --disable-extensions --disable-quic --disable-domain-reliability --disable-breakpad --disable-gpu),
         '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',

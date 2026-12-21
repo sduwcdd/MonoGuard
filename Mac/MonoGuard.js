@@ -241,7 +241,7 @@ function chromeFinding(state,policy) {
     return policy?'本机检测通过':'请启用 Chrome UDP 限制';
 }
 
-var currentVersion='0.6.2';
+var currentVersion='0.6.3';
 var latestRelease='https://api.github.com/repos/sduwcdd/MonoGuard/releases/latest';
 function macRelease(json) {
     var item=JSON.parse(json), tag=item.tag_name;
@@ -348,18 +348,18 @@ function run(argv) {
     var bundle=ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('MONOGUARD_BUNDLE'));
     var browser=null, state='idle', expires=0, dirty=false;
     function startCheck() {
-        if(browser || now()<expires) return;
+        if(testing || browser || now()<expires) return;
         state='pending';dirty=false;
         try {
             browser=launch('/usr/bin/perl',[bundle+'/Contents/Resources/BrowserCheck.pl']);
-            if(testing || argv[0]==='--browser-check') finishCheck();
+            if(argv[0]==='--browser-check') finishCheck();
         } catch (_) {state='failed';}
     }
     function finishCheck() {
         try { state=read(browser); } catch (_) { state='failed'; }
         browser=null;
         expires=now()+300;
-        if(dirty) {state='idle';expires=0;dirty=false;if(detail) startCheck();}
+        if(dirty) {state='idle';expires=0;dirty=false;}
     }
     function finding() { return chromeFinding(state,report.indexOf('读到限制设置')>=0); }
     if(argv[0]==='--browser-check') {
@@ -638,38 +638,81 @@ function run(argv) {
         if(change.done && (contents(path)!==change.text || contents(backup)!==prior || !fm.removeItemAtPathError(backup,null))) throw Error('restore');
         return useUS?'英语优先，重开浏览器生效':'已恢复原网页语言';
     }
+    var detectionPrompt='仅经本机代理访问 ChatGPT，并将出口地址交给 IPinfo 查询时区，每 2 分钟复查。是否开启？';
+    function browserOpen() {
+        return Number($.NSRunningApplication.runningApplicationsWithBundleIdentifier(lang.id).count)>0;
+    }
     function checkLang() {
         if(!lang || testing) return;
         var restore=!followLang || !g.enabled || g.link==='off';
-        if(!restore && (g.link!=='online' || !g.value || now()>=g.next)) return;
-        var us=!restore && g.value.country==='US', msg;
+        var verified=g.link==='online' && g.value && now()<g.next;
+        var us=!restore && verified && g.value.country==='US', msg;
         try {
-            msg=setLanguages(lang.path,lang.backup,us,function() {
-                return $.NSRunningApplication.runningApplicationsWithBundleIdentifier(lang.id).count>0 ||
-                    (us && (event || now()>=g.next || local().link!=='online'));
+            if(!restore && !verified) msg='等待核验出口';
+            else msg=setLanguages(lang.path,lang.backup,us,function() {
+                return browserOpen() || (us && (event || now()>=g.next || local().link!=='online'));
             },lang.approval);
+            if(msg.indexOf('请完全退出')===0) {
+                msg=browserOpen()?'请按 ⌘Q 退出 '+lang.browser+'，完成后再打开':'偏好或出口变化，稍后重试';
+            } else if(msg.indexOf('请重新选择')===0 || msg.indexOf('偏好已变化')===0 || !followLang) {
+                lang=null;followLang=false;
+            }
         } catch (_) { msg='语言未确认，请检查偏好和备份';lang=null;followLang=false; }
-        if(msg.indexOf('请重新选择')===0 || msg.indexOf('偏好已变化')===0 || (!followLang && msg.indexOf('请完全退出')!==0)) {lang=null;followLang=false;}
         if(msg!==langMessage) { langMessage=msg;note('网页语言 · '+msg);feedback=msg; }
+    }
+    function chooseLanguageFolder(folder) {
+        var panel=$.NSOpenPanel.openPanel;
+        panel.canChooseFiles=false;panel.canChooseDirectories=true;panel.allowsMultipleSelection=false;
+        panel.directoryURL=$.NSURL.fileURLWithPath(folder);
+        panel.message='选择 Chrome 或 Microsoft Edge 文件夹，或其中的 Default、Profile 1 等配置文件夹。';
+        panel.prompt='选择文件夹';
+        return Number(panel.runModal)===1?ObjC.unwrap(panel.URL.path):null;
     }
     function languageOptions() {
         var base=ObjC.unwrap($.NSHomeDirectory())+'/Library/Application Support/';
         var profiles=[],select=$.NSPopUpButton.alloc.initWithFramePullsDown($.NSMakeRect(0,0,290,28),false);
-        [['Chrome','Google/Chrome','com.google.Chrome'],['Edge','Microsoft Edge','com.microsoft.edgemac']].forEach(function(item) {
-            var folder=base+item[1]+'/';
-            if(!fm.fileExistsAtPath(folder)) return;
-            ObjC.deepUnwrap(fm.contentsOfDirectoryAtPathError(folder,null)).forEach(function(name) {
-                if(!/^(Default|Profile [0-9]+)$/.test(name)) return;
-                var path=folder+name+'/Preferences',backup=base+'MonoGuard-'+item[0]+'-'+name+'.language.json';
-                if((lang && path!==lang.path) || !fm.fileExistsAtPath(path)) return;
-                profiles.push({path:path,backup:backup,id:item[2],name:name});
-                select.addItemWithTitle(item[0]+' · '+name+(fm.fileExistsAtPath(backup)?' *':''));
-            });
+        var locked=lang && fm.fileExistsAtPath(lang.backup), denied=[];
+        var browsers=[['Chrome','Google/Chrome','com.google.Chrome'],['Edge','Microsoft Edge','com.microsoft.edgemac']];
+        function addProfile(item,name) {
+            if(!/^(Default|Profile [0-9]+)$/.test(name)) return;
+            var path=base+item[1]+'/'+name+'/Preferences',backup=base+'MonoGuard-'+item[0]+'-'+name+'.language.json';
+            if((locked && path!==lang.path) || !fm.fileExistsAtPath(path) || profiles.some(function(p){return p.path===path;})) return;
+            profiles.push({path:path,backup:backup,id:item[2],name:name,browser:item[0]});
+            select.addItemWithTitle(item[0]+' · '+name+(fm.fileExistsAtPath(backup)?' *':''));
+            if(lang && path===lang.path) select.selectItemAtIndex(profiles.length-1);
+        }
+        function scan(item) {
+            var folder=base+item[1], names;
+            try { names=ObjC.deepUnwrap(fm.contentsOfDirectoryAtPathError(folder,null)); } catch (_) {}
+            if(!Array.isArray(names)) {denied.push(item);return;}
+            names.sort().forEach(function(name){addProfile(item,name);});
+        }
+        browsers.forEach(function(item) {
+            if(locked && item[2]!==lang.id) return;
+            if(!locked && fm.fileExistsAtPath(base+item[1])) scan(item);
+            if(lang && item[2]===lang.id) addProfile(item,lang.name);
         });
-        if(!profiles.length) {alert('没有找到可用的 Chrome 或 Edge 配置。',false);return;}
+        if((denied.length && !lang) || !profiles.length) {
+            var first=denied[0] || browsers[0];
+            var reason=denied.length?'macOS 未允许读取 '+first[0]+' 的配置。':'未找到可用的 Chrome 或 Edge 配置。';
+            if(alert(reason+'要在系统窗口选择浏览器配置文件夹吗？只调整所选配置的网页语言。',true)) {
+                var folder=chooseLanguageFolder(base+first[1]);
+                if(folder) {
+                    var before=profiles.length;
+                    browsers.forEach(function(item) {
+                        var root=base+item[1];
+                        if(folder===root) scan(item);
+                        else if(folder.indexOf(root+'/')===0) addProfile(item,folder.slice(root.length+1));
+                    });
+                    if(before===profiles.length) alert('未读取到新配置。请选择正确的文件夹，若仍被拒绝，请检查系统设置中的隐私与安全性。',false);
+                }
+            }
+            if(!profiles.length) return;
+        }
         var a=$.NSAlert.alloc.init;
         a.messageText='网页语言跟随';
-        a.informativeText=langMessage+'。先开启出口检测。美国出口英语优先，中文备选。关闭代理或停止后恢复。请先完全退出浏览器，再重新打开。星号表示有备份。';
+        a.informativeText=langMessage+'。美国出口英语优先，中文备选。关闭代理或停止后恢复。需要写入时按 ⌘Q 退出浏览器。'+
+            (locked?'先停止并恢复当前配置，才能换选。':'星号表示有备份。');
         a.accessoryView=select;a.addButtonWithTitle('取消');a.addButtonWithTitle('开启跟随');a.addButtonWithTitle('停止并恢复');a.addButtonWithTitle('检测网页语言');
         var answer=Number(a.runModal);
         if(answer===1003) {
@@ -687,23 +730,28 @@ function run(argv) {
             return;
         }
         if(answer!==1001 && answer!==1002) return;
-        if(answer===1001 && !g.enabled) {alert('请先在首页开启出口检测。',false);return;}
         var profile=profiles[Number(select.indexOfSelectedItem)];
         if(answer===1001) {
             try {
-                var consent=editLanguage(decode(fm.contentsAtPath(profile.path)),null,true).consent;
+                var raw=decode(fm.contentsAtPath(profile.path));
+                if(!raw) {alert('无法读取所选配置，请检查系统设置中的隐私与安全性。',false);return;}
+                var consent=editLanguage(raw,null,true).consent;
                 if(consent && !alert('该配置另有账号网页语言，可能同步到其他设备。允许同时调整并在停用时恢复？',true)) return;
                 profile.approval=consent;
             } catch (e) {alert(e.message==='local'?'请先在浏览器设置中添加首选网页语言，再重试。':'无法确认语言偏好，请检查所选配置。',false);return;}
-        }
-        lang=profile;followLang=answer===1001;langMessage='等待核验出口';
-        next=0;tick();feedback=langMessage;update();
+            if(!g.enabled) {
+                if(!alert(detectionPrompt,true)) return;
+                g.enabled=true;note('已开启出口检测');next=0;
+            }
+        } else if(lang) profile=lang;
+        lang=profile;followLang=answer===1001;
+        checkLang();feedback=langMessage;update();
     }
     function tick() {
         if (suspended) return;
         if (copyUntil && now()>=copyUntil) { title(ui.copy,'复制诊断信息',teal);copyUntil=0; }
         if (browser && !running(browser)) {finishCheck();update();}
-        if (lang && langMessage.indexOf('请完全退出')===0 && Number($.NSRunningApplication.runningApplicationsWithBundleIdentifier(lang.id).count)===0) next=0;
+        if (lang && langMessage.indexOf('请按 ⌘Q')===0 && !browserOpen()) next=0;
         if (watcher && !running(watcher)) watcher=null;
         if (argv[0]==='--smoke' && timer && ++smokeTicks===2) { window.close; return; }
         try {
@@ -719,7 +767,6 @@ function run(argv) {
                 if (!write || !write.home) cancel();
                 clearPurity();
                 expires=0;dirty=!!browser;state=browser?'pending':'idle';
-                if(detail) startCheck();
             }
             last=s;
             g.observe(s.link,t);
@@ -776,7 +823,7 @@ function run(argv) {
             if(id===17) { trayOnClose=false;close();return; }
             if(id===14) {languageOptions();return;}
             if (id===1) {
-                if (!g.enabled && !alert('仅经本机代理访问 ChatGPT，并将出口地址交给 IPinfo 查询时区，每 2 分钟复查。是否开启？',true)) return;
+                if (!g.enabled && !alert(detectionPrompt,true)) return;
                 if(g.enabled && (g.auto || followLang) && !alert('停止出口检测会暂停时区跟随并恢复原网页语言。是否继续？',true)) return;
                 if(g.enabled) followLang=false;
                 g.enabled=!g.enabled; note(g.enabled?'已开启出口检测':'已停止检测与跟随'); g.auto=false; cancel(); feedback='';
@@ -801,7 +848,15 @@ function run(argv) {
                 if (Number(dialog.runModal)===1) { chosen=ObjC.unwrap(dialog.URL.path); refreshRules(); }
             } else if (id===8) { chosen=null; refreshRules(); }
             next=0; tick();
-        } catch (_) { g.auto=false; cancel(); feedback='操作失败，自动跟随已停';note(feedback);tick(); }
+        } catch (_) {
+            if(id===14) {
+                feedback='网页语言设置失败，请检查浏览器配置';
+                note(feedback);ui.hint.stringValue=feedback;
+                alert(feedback+'。时区跟随和出口检测保持原状。',false);
+                return;
+            }
+            g.auto=false; cancel(); feedback='操作失败，自动跟随已停';note(feedback);tick();
+        }
     }
     var root=ObjC.unwrap($.NSHomeDirectory())+'/Library/', tray=null;
     var key='local.monoguard.desktop', login=root+'LaunchAgents/'+key+'.plist';
@@ -1076,7 +1131,11 @@ function run(argv) {
         var row=(height-172)/(detail?4:5), green=color(12,122,73);
         place('card',20,94,width-40,height-172);
         var ok=!chosen && report.indexOf('已检查的应用规则未发现缺项')>=0;
-        var wait=lang && langMessage.indexOf('请完全退出')===0;
+        var wait=lang && langMessage.indexOf('请按 ⌘Q')===0;
+        var language=wait?'请 ⌘Q 退出':langMessage==='等待核验出口'?'等待出口':
+            langMessage.indexOf('稍后重试')>=0?'稍后重试':followLang?
+            (langMessage.indexOf('英语优先')>=0?'英语优先':'保留原语言'):
+            /未确认|偏好已变化|请重新选择/.test(langMessage)?'检查设置':'已关闭';
         var zone=({'Asia/Shanghai':'上海 · UTC+8','America/New_York':'美国东部','America/Los_Angeles':'美国太平洋',
             'Asia/Tokyo':'东京','Asia/Singapore':'新加坡'})[s.zone] || s.zone.split('/').pop().replace(/_/g,' ');
         var fields=detail?[
@@ -1087,7 +1146,7 @@ function run(argv) {
         ]:[['globe','ChatGPT 出口',region,g.failed?amber:g.value&&!job?green:muted],
             ['clock','当前时区',zone,ink],
             ['arrow.triangle.2.circlepath','时区自动跟随',g.auto?'已开启':'已关闭',g.auto?teal:muted],
-            ['character.bubble','网页语言跟随',wait?'待退出浏览器':followLang?'已开启':'已关闭',wait?amber:followLang?green:muted],
+            ['character.bubble','网页语言跟随',language,wait||language==='检查设置'?amber:language==='英语优先'?green:muted],
             ['waveform.path.ecg','IP纯净度',purityText,/\/ ?100$/.test(purityText)?teal:muted]];
         ['divider4','icon4','key4','value4'].forEach(function(k){if(ui[k]) ui[k].hidden=detail;});
         for(var i=0;i<fields.length;i++){
@@ -1103,7 +1162,11 @@ function run(argv) {
         ui.auto.state=g.auto?1:0;
         ui.auto.enabled=!write || g.auto;
         ui.shortcut4.enabled=!write;
-        place('auto',width-86,94+row*2.5-13,54,26,!detail);
+        var center=94+row*2.5;
+        ui.track.fillColor=g.auto?color(0,122,255):color(139,155,164);
+        place('track',width-80,center-12,42,24,!detail);
+        place('thumb',width-(g.auto?60:78),center-10,20,20,!detail);
+        place('auto',width-86,center-15,54,30,!detail);
         title(ui.online,g.enabled?'停止检测':'检测出口',teal,14);
         place('cta',width-120,94+row*0.5-18,86,36,!detail&&!g.enabled);
         place('online',width-120,94+row*0.5-18,86,36,!detail);
@@ -1137,8 +1200,12 @@ function run(argv) {
         if(i) tile('divider'+i,border,0);
         label('key'+i,15,ink,false);label('value'+i,15,ink,true,true);
     }
-    var toggle=add('auto',$.NSSwitch.alloc.initWithFrame($.NSZeroRect));
-    toggle.target=delegate;toggle.action='action:';toggle.tag=2;toggle.setAccessibilityLabel('自动跟随时区');
+    // NSSwitch loses its accent when the window resigns key. Keep the hit target native.
+    tile('track',muted,12);tile('thumb',white,10);
+    button('auto',2,'',teal);
+    ui.auto.setButtonType($.NSButtonTypeToggle);
+    ui.auto.bordered=false;ui.auto.cell.showsStateBy=0;ui.auto.cell.highlightsBy=0;
+    ui.auto.setAccessibilityLabel('时区自动跟随');
     tile('cta',mint,10);button('online',1,'检测出口',teal);
     button('purity',19,'查询',teal);ui.purity.setAccessibilityLabel('查询 IP纯净度');
     button('once',3,'切换一次',teal);
@@ -1180,7 +1247,7 @@ function run(argv) {
             if(ui.purity.hidden || Number(ui.purity.tag)!==19 || scoreJob || purityText!=='未查询') throw Error('purity');
             snapshot('mac-home-'+(100*d),d);
             ui.detail.performClick(null);
-            if(!detail || !ui.purity.hidden || !ui.key4.hidden || !ui.shortcut14.hidden || ui.recheck.hidden || state==='pending') throw Error('navigation');
+            if(!detail || !ui.track.hidden || !ui.thumb.hidden || !ui.auto.hidden || !ui.purity.hidden || !ui.key4.hidden || !ui.shortcut14.hidden || ui.recheck.hidden || state!=='idle' || browser) throw Error('navigation');
             snapshot('mac-diagnostics-'+(100*d),d);
             ui.refresh.performClick(null);
             if(detail) throw Error('return');
@@ -1189,9 +1256,9 @@ function run(argv) {
         g.value={country:'US',zone:'America/New_York'};g.next=now()+30;last.zone='America/New_York';
         window.setContentSize($.NSMakeSize(390,440));update();snapshot('mac-once-125',1.25);
         if(ui.once.hidden) throw Error('once');
-        g.auto=followLang=true;purityText='45 / 100';update();snapshot('mac-active-125',1.25);
+        g.auto=followLang=true;langMessage='已设为英语优先';purityText='45 / 100';update();snapshot('mac-active-125',1.25);
         purityText='IPv4 45/100';update();snapshot('mac-ipv4-125',1.25);clearPurity();
-        g.auto=followLang=false;g.value=null;window.setContentSize($.NSMakeSize(452,490));
+        g.auto=followLang=false;langMessage='未开启';g.value=null;window.setContentSize($.NSMakeSize(452,490));
         g.finish({version:g.version,start:now()},null,now());note('出口查询失败');update();
         snapshot('mac-failed-150',1.5);
         if(ObjC.unwrap(ui.value0.stringValue)!=='暂不可用' || !ui.once.hidden) throw Error('failure state');

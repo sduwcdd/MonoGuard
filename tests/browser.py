@@ -25,6 +25,8 @@ def observe(exe,root,expected,port):
          "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1","--proxy-server=http://127.0.0.1:"+str(port),
          "--profile-directory=Profile 1","--proxy-bypass-list=127.0.0.1","--user-data-dir="+str(root),"--dump-dom",
          "http://127.0.0.1:"+str(server.server_port)+"/"]
+    if mac:
+        cmd.insert(1,"--use-mock-keychain")
     r=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=35,check=True,
                      creationflags=0 if mac else subprocess.CREATE_NO_WINDOW)
     if (root/'language-check.html').exists():
