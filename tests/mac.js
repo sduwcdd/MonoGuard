@@ -1,8 +1,16 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {accepted,macRelease,currentVersion,badgeScore,badgeUrl,chromeFinding,editLanguage,classify,address,trace,verify,Guard,curlArgs,auditProfile}=require('../Mac/MonoGuard.js');
+const {zonePolicy,policyScript,accepted,macRelease,currentVersion,badgeScore,badgeUrl,chromeFinding,editLanguage,classify,address,trace,verify,Guard,curlArgs,auditProfile}=require('../Mac/MonoGuard.js');
 for(const x of ['1001',1001]) assert(accepted(x));
 for(const x of ['1000',1000,null,undefined,'1']) assert(!accepted(x));
+const zones=['America/New_York','Asia/Shanghai','GMT'];
+const policy=zonePolicy('501',zones);
+assert.equal(policy.trim().split('\n').length,4);
+for(const z of zones) assert(policy.includes('#501 ALL=(root) NOPASSWD:NOSETENV: /usr/sbin/systemsetup -settimezone '+z+'\n'));
+for(const z of ['Asia/*','../tmp','Asia/NY\nALL','Asia/B;true','$(foo)','-other','Asia/../B']) assert.throws(()=>zonePolicy('501',zones.concat(z)));
+for(const uid of ['0','1','501 ALL','501\n','500']) assert.throws(()=>zonePolicy(uid,zones));
+assert(policyScript('501',zones,true).includes('/usr/sbin/visudo -cf'));
+assert(!policyScript('501',zones,false).includes('/bin/ln'));
 function release(v) {
     const name='MonoGuard-'+v+'-macOS.zip';
     return {draft:false,prerelease:false,tag_name:'v'+v,assets:[{name,size:17,digest:'sha256:'+'a'.repeat(64),

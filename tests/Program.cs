@@ -106,6 +106,7 @@ Check(Local.Classify(1,"https=evil:7078",false,true)==Link.Other);
 Check(Local.Classify(1,"http=localhost:7078",false,true)==Link.Other);
 foreach (var address in new[]{"0.0.0.0","127.0.0.1","100.65.0.1","198.51.100.1","fc00::1","::1","2001:db8::123","::ffff:8.8.8.8","224.0.0.1"})
     Check(!Probe.Public(IPAddress.Parse(address)));
+Check(Local.Curl().StandardOutputEncoding == System.Text.Encoding.UTF8);
 var argsList=Local.Curl().ArgumentList;
 Check(argsList.Contains("7") && Local.Curl(18).ArgumentList.Contains("18"));
 Check(argsList[0]=="-q" && argsList[argsList.IndexOf("--proxy")+1]=="http://127.0.0.1:7078" &&

@@ -241,7 +241,34 @@ function chromeFinding(state,policy) {
     return policy?'本机检测通过':'请启用 Chrome UDP 限制';
 }
 
-var currentVersion='0.6.3';
+function zonePolicy(uid,zones) {
+    if(!/^[1-9][0-9]{2,9}$/.test(uid) || Number(uid)<501 || !Array.isArray(zones) ||
+        !zones.includes('Asia/Shanghai') || !zones.includes('America/New_York')) throw Error('policy');
+    var base='#'+uid+' ALL=(root) NOPASSWD:NOSETENV: /usr/sbin/systemsetup -settimezone ';
+    return '# MonoGuard timezone v1 uid '+uid+'\n'+zones.map(function(z) {
+        if(typeof z!=='string' || !/^(GMT|UTC|[A-Za-z0-9_+-]+(\/[A-Za-z0-9_+-]+)+)$/.test(z)) throw Error('zone');
+        return base+z+'\n';
+    }).join('');
+}
+function policyScript(uid,zones,install) {
+    var data=zonePolicy(uid,zones);
+    var common='set -eu\nexport LC_ALL=C\numask 077\nd=/private/etc/sudoers.d\nf=$d/monoguard_timezone_'+uid+
+        '\n[ -d "$d" ] && [ ! -L "$d" ] && [ "$(/usr/bin/stat -f %u:%Lp "$d")" = 0:755 ] || exit 51\n';
+    if(!install) return common+'[ ! -L "$f" ] && [ -f "$f" ] && [ "$(/usr/bin/stat -f %u:%Lp "$f")" = 0:440 ] || exit 52\n'+
+        "/usr/bin/awk 'NR==1 {if ($0!=\"# MonoGuard timezone v1 uid "+uid+"\") exit 1; next} "+
+        "$0 !~ /^#"+uid+" ALL=\\(root\\) NOPASSWD:NOSETENV: \\/usr\\/sbin\\/systemsetup -settimezone [A-Za-z0-9_+\\/-]+$/ {exit 1} END{if(NR<2) exit 1}' \"$f\"\n/bin/rm \"$f\"";
+    // Only exact, system-supplied names. The passwordless list contains no script or wildcard.
+    return common+'[ ! -e "$f" ] && [ ! -L "$f" ] || exit 52\n/usr/sbin/visudo -cq\n'+
+        't=$(/usr/bin/mktemp "$d/.monoguard.XXXXXXXX")\n'+
+        'trap \'/bin/rm -f "$t"\' EXIT\n'+
+        "/bin/cat >\"$t\" <<'END_POLICY'\n"+data+"END_POLICY\n"+
+        '/usr/sbin/chown root:wheel "$t"\n/bin/chmod 440 "$t"\n/usr/sbin/visudo -cf "$t" >/dev/null\n'+
+        '/bin/ln "$t" "$f"\n'+
+        'if ! result=$(/usr/sbin/visudo -c 2>&1) || ! /usr/bin/printf "%s\\n" "$result" | /usr/bin/grep -Fq "/sudoers.d/monoguard_timezone_'+uid+
+        ': parsed OK"; then /bin/rm "$f"; exit 53; fi';
+}
+
+var currentVersion='0.6.4';
 var latestRelease='https://api.github.com/repos/sduwcdd/MonoGuard/releases/latest';
 function macRelease(json) {
     var item=JSON.parse(json), tag=item.tag_name;
@@ -260,7 +287,7 @@ function macRelease(json) {
 
 function accepted(value) { return Number(value)===1001; }
 
-if (typeof module!=='undefined') module.exports={currentVersion,macRelease,accepted,badgeUrl,badgeScore,chromeFinding,editLanguage,classify,address,trace,verify,Guard,curlArgs,auditProfile};
+if (typeof module!=='undefined') module.exports={zonePolicy,policyScript,currentVersion,macRelease,accepted,badgeUrl,badgeScore,chromeFinding,editLanguage,classify,address,trace,verify,Guard,curlArgs,auditProfile};
 
 
 function run(argv) {
@@ -322,19 +349,31 @@ function run(argv) {
         if (!attrs || Number(ObjC.unwrap(attrs.objectForKey('NSFileSize')))>1048576) throw Error('size');
         return JSON.parse(decode($.NSData.dataWithContentsOfFile($(path))).replace(/^\uFEFF/,''));
     }
+    var pbDomain='com.interceptsuite.ProxyBridge';
+    var pbFile=ObjC.unwrap($.NSHomeDirectory())+'/Library/Containers/'+pbDomain+'/Data/Library/Preferences/'+pbDomain+'.plist';
+    function nativeRules(store,explain) {
+        var active=ObjC.unwrap(store.objectForKey('activeProfile'));
+        if(typeof active!=='string' || !active || active.length>100 || /[\\/:\x00-\x1f]/.test(active)) throw Error('profile');
+        var live=store.objectForKey('proxyRules'), saved=store.objectForKey('profile.'+active+'.proxyRules');
+        if(!live.isEqual(saved)) return 'ProxyBridge 活动规则和存档不一致，请在原程序确认。';
+        var settings={proxyRules:ObjC.deepUnwrap(live),proxyConfigs:JSON.parse(decode(store.objectForKey('proxyConfigs')))};
+        return 'ProxyBridge 当前配置 · '+settings.proxyRules.length+' 条规则，按名称或标识检查，未实测\n'+auditProfile(settings,explain);
+    }
     function routes(explain) {
+        if(chosen) {
+            try {return '手选配置，未核实活动状态\n'+auditProfile(file(chosen),explain);}
+            catch (_) {return '手选配置无法解析，请重新选择。';}
+        }
+        var disk=false;
         try {
-            if (chosen) return '手选配置，未核实活动状态\n'+auditProfile(file(chosen),explain);
-            var prefs=optional('/usr/bin/defaults',['export','com.interceptsuite.ProxyBridge','-']);
-            if (prefs) {
-                var store=$.NSPropertyListSerialization.propertyListWithDataOptionsFormatError($(prefs).dataUsingEncoding(4),0,null,null);
-                var active=ObjC.unwrap(store.objectForKey('activeProfile'));
-                if (typeof active!=='string' || !/^[^\/:\x00-\x1f]{1,100}$/.test(active)) throw Error('profile');
-                var live=store.objectForKey('proxyRules'), saved=store.objectForKey('profile.'+active+'.proxyRules');
-                if (!live.isEqual(saved)) return 'ProxyBridge 活动规则和存档不一致，请在原程序确认。';
-                var settings={proxyRules:ObjC.deepUnwrap(live),proxyConfigs:JSON.parse(decode(store.objectForKey('proxyConfigs')))};
-                return 'ProxyBridge 当前配置 · '+settings.proxyRules.length+' 条规则，按名称或标识检查，未实测\n'+auditProfile(settings,explain);
-            }
+            var store=$.NSDictionary.dictionaryWithContentsOfFile(pbFile);
+            if(Number(store.count)>0) {disk=true;return nativeRules(store,explain);}
+        } catch (_) {}
+        try {
+            var prefs=cmd('/usr/bin/defaults',['export',pbDomain,'-']);
+            if(prefs) return nativeRules($.NSPropertyListSerialization.propertyListWithDataOptionsFormatError($(prefs).dataUsingEncoding(4),0,null,null),explain);
+        } catch (_) {}
+        try {
             var dir=ObjC.unwrap($.NSHomeDirectory())+'/Library/Application Support/ProxyBridge/';
             var s=file(dir+'settings.json'), name=s.ActiveProfileName || s.activeProfileName;
             if (typeof name!=='string' || !/^[^\/:\x00-\x1f]{1,100}$/.test(name)) throw Error('profile');
@@ -342,8 +381,18 @@ function run(argv) {
             if ((profile.Name || profile.name)!==name) throw Error('identity');
             return '磁盘活动配置 · 未实测\n'+auditProfile(profile,explain);
         } catch (_) {
-            return '无法核实当前活动规则，请在 ProxyBridge 确认或选择本机配置。';
+            return disk?'活动配置格式无法解析，请更新后重试。':'未读到 ProxyBridge 活动配置。请点“允许读取”，在系统窗口选择 '+pbDomain+'.plist。权限不足不代表缺少规则。';
         }
+    }
+    function allowRules() {
+        var panel=$.NSOpenPanel.openPanel;
+        panel.allowedFileTypes=$(['plist']);panel.allowsMultipleSelection=false;
+        panel.directoryURL=$.NSURL.fileURLWithPath(ObjC.unwrap($(pbFile).stringByDeletingLastPathComponent));
+        panel.message='仅选择 '+pbDomain+'.plist 以核对本机活动规则。';
+        if(Number(panel.runModal)!==1) return;
+        if(ObjC.unwrap(panel.URL.path)!==pbFile) {alert('请选择 ProxyBridge 当前使用的偏好文件。',false);return;}
+        chosen=null;refreshRules();report=diagnostics();update();
+        if(ruleSnapshot.indexOf('未读到')>=0) alert('系统仍拒绝读取。可在设置中检查导出的规则快照，无需重复添加规则。',false);
     }
     var bundle=ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('MONOGUARD_BUNDLE'));
     var browser=null, state='idle', expires=0, dirty=false;
@@ -406,7 +455,7 @@ function run(argv) {
     function fetch(url) {
         return launch('/usr/bin/curl',curlArgs,'url = "'+url+'"\n');
     }
-    var scoreJob=null,scoreIp='',scoreUntil=0,purityText='未查询',purityConsent=false;
+    var scoreJob=null,scoreIp='',scoreUntil=0,purityText='未查询',purityConsent=false,scoreAtStart=false;
     function clearPurity() {
         if(scoreJob && scoreJob.p && running(scoreJob.p)) scoreJob.p.task.terminate;
         scoreJob=null;scoreIp='';scoreUntil=0;purityText='未查询';
@@ -414,7 +463,7 @@ function run(argv) {
     function startPurity() {
         if(scoreJob) return;
         if(!purityConsent && !alert('查询 ChatGPT 出口的 IPRisk 公开评分，结果可能有缓存。若出口是 IPv6，将经同一代理获取 IPinfo 看到的 IPv4 并提交给 IPRisk，标注为 IPv4，可能走不同线路。仅手动查询，本次运行不再询问。继续？',true)) return;
-        purityConsent=true;
+        purityConsent=true;scoreAtStart=false;
         clearPurity();
         try {
             if(local().link!=='online') purityText='请连接代理';
@@ -514,6 +563,32 @@ function run(argv) {
         } finally { suspended=false; }
     }
 
+    var uid=cmd('/usr/bin/id',['-u']);
+    var policyFile='/private/etc/sudoers.d/monoguard_timezone_'+uid;
+    var persistent=!testing && !argv.length && fm.fileExistsAtPath(policyFile);
+    function changePolicy(button) {
+        if(testing || write) {alert('请先等待当前时区操作结束。',false);return;}
+        var install=!fm.fileExistsAtPath(policyFile);
+        if(!alert(install?'授权当前 macOS 账户以系统命令切换整机时区。此账户的其他程序也能设置白名单时区。只添加独立的 sudoers 规则，不保存密码。删除应用前请先在这里撤销。现在授权？':
+            '撤销当前账户的时区授权并暂停时区跟随？不会改动当前时区。',true)) return;
+        suspended=true;
+        try {
+            var zones=ObjC.deepUnwrap($.NSTimeZone.knownTimeZoneNames).filter(function(z){
+                return /^[A-Za-z0-9_+-]+(\/[A-Za-z0-9_+-]+)+$/.test(z);
+            });
+            zones.push('GMT','UTC');
+            var shell=policyScript(uid,zones,install);
+            var command='do shell script '+JSON.stringify(shell)+' with administrator privileges';
+            cmd('/usr/bin/osascript',['-e',command]);
+            if(!!fm.fileExistsAtPath(policyFile)!==install) throw Error('policy');
+            persistent=install;
+            if(!install) g.auto=false;
+            button.title=install?'撤销时区授权':'一次授权时区';
+            feedback=install?'已添加时区授权，切换时核验':'已撤销时区授权';note(feedback);update();
+        } catch (_) {
+            alert('操作未完成。请检查管理员确认和系统授权规则。已有同名文件不会被覆盖。',false);
+        } finally {suspended=false;}
+    }
     // The privileged script accepts only a validated time zone and a short-lived local permit.
     function apply(zone,manualHome) {
         var s=local();
@@ -539,6 +614,7 @@ function run(argv) {
         if (!/^\/tmp\/MonoGuard\.[A-Za-z0-9]{8}$/.test(dir)) throw Error('permit');
         shell+='test "$(/bin/date +%s)" -lt '+expiry+' || exit 43\nkill -0 '+$.NSProcessInfo.processInfo.processIdentifier+
             ' || exit 44\ntest -d '+dir+' || exit 45\n/usr/sbin/systemsetup -settimezone '+zone+' >/dev/null 2>&1 || exit 46';
+        if(persistent) shell=shell.replace('/usr/sbin/systemsetup -settimezone ','/usr/bin/sudo -n -k -- /usr/sbin/systemsetup -settimezone ');
         // tzlinkd may publish /etc/localtime after systemsetup exits. Require two matching samples.
         var aliases=Object.keys(zoneAliases).map(function(name) {
             return name+') z='+systemZone(name)+';;';
@@ -550,10 +626,11 @@ function run(argv) {
         var script='try\ndo shell script "'+shell.replace(/"/g,'\\"')+'" with administrator privileges\n'+
             'return "OK"\non error number n\nreturn "ERR:" & (n as string)\nend try';
         try {
-            write={dir:dir,zone:zone,home:manualHome,expiry:expiry,p:launch('/usr/bin/osascript',['-e',script])};
+            var task=persistent?launch('/bin/sh',['-c','(\n'+shell+'\n) && echo OK || echo ERR:$?']):launch('/usr/bin/osascript',['-e',script]);
+            write={dir:dir,zone:zone,home:manualHome,expiry:expiry,p:task,silent:persistent};
         } catch(e) { optional('/bin/rmdir',[dir]);throw e; }
-        feedback='请在系统弹窗中确认时区变更';
-        note('正在等待时区授权');
+        feedback=persistent?'正在切换系统时区':'请在系统弹窗中确认时区变更';
+        note(feedback);
     }
     function finishWrite() {
         var w=write;
@@ -581,7 +658,7 @@ function run(argv) {
             g.auto=false;
             feedback=({'ERR:-128':'已取消系统授权','ERR:40':'系统缺少时区文件','ERR:41':'代理状态已变化',
                 'ERR:42':'本机代理端口失联','ERR:43':'授权已超时','ERR:44':'原进程已退出','ERR:45':'本次授权已撤销',
-                'ERR:46':'系统未能写入时区','ERR:47':'时区未生效，请检查自动设置','OK':'系统时区未保持，请检查自动设置'})[status] || '授权未完成，请检查管理员权限';
+                'ERR:46':w.silent?'请检查时区授权和系统自动设置':'系统未能写入时区','ERR:47':'时区未生效，请检查自动设置','OK':'系统时区未保持，请检查自动设置'})[status] || '授权未完成，请检查管理员权限';
         }
         note(feedback);
     }
@@ -771,6 +848,7 @@ function run(argv) {
             last=s;
             g.observe(s.link,t);
             if (!write) poll(now());
+            if(scoreAtStart && g.currentIp(now())) startPurity();
             pollPurity(now());
             checkLang();
             var target=g.target(now());
@@ -817,18 +895,26 @@ function run(argv) {
             if(id===13) { showReport();return; }
             if(testing) return;
             if(id===19) {startPurity();return;}
+            if(id===22) {allowRules();return;}
+            if(id===23) {changePolicy(sender);return;}
+            if(id===24) {if(selectAll) selectAll();return;}
             if(id===20) {updateApp(sender);return;}
             if(id===15) { preferences();return; }
-            if(id===16) { removeTray();window.makeKeyAndOrderFront(null);app.activateIgnoringOtherApps(true);return; }
+            if(id===16) { restoreWindow();return; }
+            if(id===21) {
+                if(Number(app.currentEvent.type)===4) tray.popUpStatusItemMenu(trayMenu());
+                else restoreWindow();
+                return;
+            }
             if(id===17) { trayOnClose=false;close();return; }
             if(id===14) {languageOptions();return;}
             if (id===1) {
                 if (!g.enabled && !alert(detectionPrompt,true)) return;
                 if(g.enabled && (g.auto || followLang) && !alert('停止出口检测会暂停时区跟随并恢复原网页语言。是否继续？',true)) return;
-                if(g.enabled) followLang=false;
+                if(g.enabled) followLang=scoreAtStart=false;
                 g.enabled=!g.enabled; note(g.enabled?'已开启出口检测':'已停止检测与跟随'); g.auto=false; cancel(); feedback='';
             } else if (id===2) {
-                if (!g.auto && !alert('允许改变整机时区？出口地址将交给 IPinfo。系统代理持续关闭将恢复上海，端口失联保持时区。每次变更可能请求管理员授权。',true)) return;
+                if (!g.auto && !persistent && !alert('允许改变整机时区？出口地址将交给 IPinfo。系统代理持续关闭将恢复上海，端口失联保持时区。每次变更可能请求管理员授权。',true)) return;
                 g.auto=!g.auto; syncedZone='';feedback='';
                 note(g.auto?'已开启自动跟随':'已停止自动跟随');
                 if(g.auto) g.enabled=true;
@@ -837,7 +923,7 @@ function run(argv) {
                 if (g.value && alert('将整机时区切换到 '+g.value.zone+'？',true)) apply(g.value.zone,false);
             } else if (id===4) {
                 if (!alert('停止跟随和检测，离线恢复整机时区为上海？',true)) return;
-                followLang=g.enabled=g.auto=false; cancel(); apply('Asia/Shanghai',true);
+                scoreAtStart=followLang=g.enabled=g.auto=false; cancel(); apply('Asia/Shanghai',true);
             } else if (id===5) {
                 if(!write) {cancel();feedback='';}
                 nextAudit=0;note('已刷新本机状态');
@@ -849,6 +935,9 @@ function run(argv) {
             } else if (id===8) { chosen=null; refreshRules(); }
             next=0; tick();
         } catch (_) {
+            if(id===15 || id===23 || id===24) {alert('设置操作失败，请检查文件权限。',false);return;}
+            if(id===22 || id===7 || id===8) {alert('读取配置失败，请核对文件访问权限。',false);return;}
+            if(id===16 || id===21) {ui.hint.stringValue='请从 Dock 重新打开窗口';return;}
             if(id===14) {
                 feedback='网页语言设置失败，请检查浏览器配置';
                 note(feedback);ui.hint.stringValue=feedback;
@@ -935,40 +1024,118 @@ function run(argv) {
             alert('更新未完成。请检查本机代理、GitHub 连接和应用目录权限。若原位置缺少应用，请从同目录 MonoGuard-backup 中恢复 previous.app。',false);
         } finally {button.title='检查更新';button.enabled=true;}
     }
+    var defaultsFile=root+'Application Support/MonoGuard/startup.json';
+    function startupProfile(p) {
+        if(!p || !['Chrome','Edge'].includes(p.browser) || typeof p.name!=='string' ||
+            !/^(Default|Profile [0-9]+)$/.test(p.name)) throw Error('profile');
+        var chrome=p.browser==='Chrome',base=root+'Application Support/';
+        return {name:p.name,browser:p.browser,id:chrome?'com.google.Chrome':'com.microsoft.edgemac',
+            path:base+(chrome?'Google/Chrome':'Microsoft Edge')+'/'+p.name+'/Preferences',
+            backup:base+'MonoGuard-'+p.browser+'-'+p.name+'.language.json',approval:p.approval};
+    }
+    function startupOptions() {
+        if(!fm.fileExistsAtPath(defaultsFile)) return {};
+        var value=file(defaultsFile);
+        if(value.version!==1) throw Error('options');
+        if(value.profile) startupProfile(value.profile);
+        return value;
+    }
+    function saveStartup(value) {
+        if(!fm.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(root+'Application Support/MonoGuard',true,$({}),null) ||
+            !$(JSON.stringify(value)).writeToFileAtomicallyEncodingError(defaultsFile,true,4,null)) throw Error('options');
+    }
+    function beginStartup(options) {
+        if(options.follow===true || options.profile || options.checks===true) g.enabled=true;
+        if(options.checks===true) {
+            scoreAtStart=purityConsent=true;
+            refreshRules();startCheck();
+        }
+        if(options.follow===true) {
+            g.auto=persistent;
+            if(!g.auto) feedback='时区自动启动需要先在设置中授权';
+        }
+        if(options.profile) {
+            lang=startupProfile(options.profile);followLang=true;langMessage='等待核验出口';
+        }
+        if(g.enabled) note('已按启动设置开启检测');
+    }
+    var selectAll=null;
     function preferences() {
-        var a=$.NSAlert.alloc.init, panel=$.NSView.alloc.initWithFrame($.NSMakeRect(0,0,340,172));
-        var start=$.NSButton.checkboxWithTitleTargetAction('开机自启动',null,null);
-        var mode=$.NSPopUpButton.alloc.initWithFramePullsDown($.NSMakeRect(130,94,202,30),false);
-        var text=$.NSTextField.labelWithString('关闭主窗口时'), old='';
+        var a=$.NSAlert.alloc.init, panel=$.NSView.alloc.initWithFrame($.NSMakeRect(0,0,354,310));
+        var old='',saved=testing?{}:startupOptions();
+        function box(label,y,on) {
+            var b=$.NSButton.checkboxWithTitleTargetAction(label,null,null);
+            b.frame=$.NSMakeRect(0,y,348,26);b.state=on?1:0;panel.addSubview(b);return b;
+        }
+        var start=box('开机自启动',280,false);
+        start.frame=$.NSMakeRect(0,280,186,26);
+        var all=$.NSButton.buttonWithTitleTargetAction('全部开启',delegate,'action:');
+        all.tag=24;all.frame=$.NSMakeRect(222,278,118,30);panel.addSubview(all);
         try { if(!testing) old=existingLogin(login); }
         catch (_) { start.enabled=false; }
-        start.frame=$.NSMakeRect(0,136,300,28);start.state=old?1:0;
-        text.frame=$.NSMakeRect(0,98,120,22);
+        start.state=old?1:0;
+        var mode=$.NSPopUpButton.alloc.initWithFramePullsDown($.NSMakeRect(130,240,210,30),false);
+        var text=$.NSTextField.labelWithString('关闭主窗口时');
+        text.frame=$.NSMakeRect(0,244,120,22);
         mode.addItemWithTitle('直接退出');mode.addItemWithTitle('保留在菜单栏');
         mode.selectItemAtIndex(trayOnClose?1:0);
-        panel.addSubview(start);panel.addSubview(text);panel.addSubview(mode);
+        panel.addSubview(text);panel.addSubview(mode);
+        var follow=box('启动时检测出口并自动跟随时区',207,saved.follow);
+        var profile=followLang && lang?lang:saved.profile;
+        var language=box('启动时跟随网页语言'+(profile?' · '+profile.browser+' '+profile.name:'（请先在首页开启）'),176,saved.profile);
+        language.enabled=!!profile;
+        var checks=box('启动时另查一次 IP 纯净度和 Chrome 保护',144,saved.checks);
+        var grant=$.NSButton.buttonWithTitleTargetAction(persistent?'撤销时区授权':'一次授权时区',delegate,'action:');
+        grant.tag=23;grant.enabled=!write;grant.frame=$.NSMakeRect(0,96,340,32);panel.addSubview(grant);
         [[7,'选择配置文件'],[8,'返回活动配置']].forEach(function(row,i) {
             var b=$.NSButton.buttonWithTitleTargetAction(row[1],delegate,'action:');
-            b.tag=row[0];b.frame=$.NSMakeRect(165*i,44,164,32);panel.addSubview(b);
+            b.tag=row[0];b.frame=$.NSMakeRect(170*i,50,170,32);panel.addSubview(b);
         });
         var updateButton=$.NSButton.buttonWithTitleTargetAction('检查更新',delegate,'action:');
-        updateButton.tag=20;updateButton.frame=$.NSMakeRect(0,4,329,32);panel.addSubview(updateButton);
+        updateButton.tag=20;updateButton.frame=$.NSMakeRect(0,4,340,32);panel.addSubview(updateButton);
         a.accessoryView=panel;a.messageText='设置 · MonoGuard '+currentVersion;
         a.informativeText=!start.enabled?'已有同名启动项，无法修改。':old && old!==bundle?
-            '保存后将更新登录启动路径。':'登录时以只读模式启动。关闭后可从菜单栏 MG 打开或退出。';
+            '保存后将更新登录启动路径。':'全部开启后请保存。时区授权与语言选择单独生效。左键点 MG 恢复窗口，右键退出。';
         a.addButtonWithTitle('取消');a.addButtonWithTitle('保存');
         if(testing) {
             if(Number(updateButton.tag)!==20 || updateButton.frame.origin.y+updateButton.frame.size.height>=44) throw Error('update layout');
             return;
         }
-        if(!accepted(a.runModal)) return;
+        selectAll=function() {
+            if(!persistent) changePolicy(grant);
+            if(!persistent) return;
+            if(!profile) {
+                languageOptions();
+                if(!lang || !followLang) return;
+                profile=lang;language.enabled=true;
+                language.title='启动时跟随网页语言 · '+profile.browser+' '+profile.name;
+            }
+            if(start.enabled) start.state=1;
+            mode.selectItemAtIndex(1);
+            follow.state=language.state=checks.state=1;
+        };
+        try { if(!accepted(a.runModal)) return; }
+        finally {selectAll=null;}
         var nextMini=Number(mode.indexOfSelectedItem)===1;
+        var opts={version:1,follow:Number(follow.state)===1,checks:Number(checks.state)===1};
+        if(Number(language.state)===1 && profile) opts.profile={browser:profile.browser,name:profile.name,approval:profile.approval};
+        if(opts.follow && !persistent) {
+            if(saved.follow && !persistent) opts.follow=false;
+            else {alert('请先点“一次授权时区”，再启用启动时跟随。',false);return;}
+        }
+        var changed=JSON.stringify(opts)!==JSON.stringify(saved) && (saved.version || opts.follow || opts.checks || !!opts.profile);
+        if(changed && (opts.follow || opts.checks || opts.profile) && !alert('每次启动都将经本机代理检测 ChatGPT 出口并交给 IPinfo 查询地区。'+
+            (opts.checks?'每次启动会打开临时 Chrome 检查本机连接，并提交出口地址给 IPRisk 查询一次评分。IPv6 出口会另查 IPv4。':'')+
+            (opts.follow?'将自动调整整机时区，关闭代理会恢复上海。':'')+(opts.profile?'将跟随所选网页语言，账号偏好可能同步到其他设备。':'')+'确认保存？',true)) return;
+        var wrote=false;
         try {
             if(start.enabled && existingLogin(login)!==old) throw Error('conflict');
             if(nextMini!==trayOnClose) smallOption(flag,nextMini);
+            if(changed) {saveStartup(opts);wrote=true;}
             if(start.enabled) loginOption(login,Number(start.state)===1);
             trayOnClose=nextMini;
         } catch (_) {
+            if(wrote) saveStartup(saved.version?saved:{version:1,follow:false});
             if(nextMini!==trayOnClose) smallOption(flag,trayOnClose);
             alert('设置未能保存。请核对登录项和应用位置，重新打开设置确认。',false);
         }
@@ -986,13 +1153,27 @@ function run(argv) {
         return menu;
     }
     function showTray() {
+        if(tray) return;
         tray=$.NSStatusBar.systemStatusBar.statusItemWithLength($.NSVariableStatusItemLength);
         tray.button.title='MG';
         tray.button.toolTip='MonoGuard · '+states[last.link];
-        tray.menu=trayMenu();
+        tray.button.target=delegate;tray.button.action='action:';tray.button.tag=21;
+        tray.button.sendActionOn((1<<2)|(1<<4));
+    }
+    function restoreWindow() {
+        app.unhide(null);
+        if(window.miniaturized) window.deminiaturize(null);
+        app.activateIgnoringOtherApps(true);
+        window.makeKeyAndOrderFront(null);
+        if(window.visible) removeTray();
+    }
+    function shouldClose() {
+        if(!trayOnClose) return true;
+        showTray();
+        window.orderOut(null);
+        return false;
     }
     function close() {
-        if(trayOnClose) { showTray();return; }
         removeTray();
         if(lang) {
             followLang=false;checkLang();
@@ -1014,6 +1195,8 @@ function run(argv) {
             'proxy:':{types:['void',['id']],implementation:changed},
             'action:':{types:['void',['id']],implementation:action},
             'windowDidResize:':{types:['void',['id']],implementation:function(){if(ui.copy && last) update();}},
+            'applicationShouldHandleReopen:hasVisibleWindows:':{types:['bool',['id','bool']],implementation:function(){restoreWindow();return false;}},
+            'windowShouldClose:':{types:['bool',['id']],implementation:shouldClose},
             'windowWillClose:':{types:['void',['id']],implementation:close}
         }
     });
@@ -1074,7 +1257,7 @@ function run(argv) {
         return 'MonoGuard '+currentVersion+' · macOS '+version+'\n本机检测  '+checkedAt+'\n'+
             (last?states[last.link]:'状态未知')+'    '+healthText+'\n出口检测  '+
             (g.failed?'查询失败':!g.enabled?'未开启':g.value?'已核验地区':'等待核验')+
-            '    自动跟随  '+(write?(write.revoked?'已撤销，等待关闭授权框':'等待系统授权'):g.auto?'开':'关')+'\n网页语言  '+langMessage+'\nChrome 隔离检测  '+finding()+
+            '    自动跟随  '+(write?(write.revoked?'已撤销':write.silent?'正在切换':'等待系统授权'):g.auto?'开':'关')+'\n网页语言  '+langMessage+'\nChrome 隔离检测  '+finding()+
             (state==='quiet'?' · 收集完成，无 UDP 候选，本机未收到探测包':'')+'\n代理变化监视  '+(watcher?'事件与轮询':'仅轮询')+
             '\n近期记录  '+records.join(' / ')+'\n\n'+report;
     }
@@ -1123,14 +1306,15 @@ function run(argv) {
         symbol('logo',detail?'waveform.path.ecg':online?'wifi':'exclamationmark.circle',online||detail?teal:amber);
         place('badge',22,23,55,55);place('logo',33,34,33,32);
         ui.status.stringValue=detail?'连接诊断':({online:'本机代理可用',off:'代理已关闭',lost:'代理连接中断',other:'代理设置不同',unknown:'无法读取代理'})[s.link];
-        ui.hint.stringValue=detail?'浏览器隔离检测 · 未测公网流量':write?(write.revoked?'请取消旧的授权弹窗':'请在系统弹窗中确认时区变更'):feedback || (g.failed?'查询失败，稍后重试':g.enabled && g.notice && online?'出口已变化，请核对地区':g.auto?'跟随出口调整系统时区':'时区跟随已关闭');
+        ui.hint.stringValue=detail?'浏览器隔离检测 · 未测公网流量':write?(write.revoked?'已撤销本次操作':write.silent?'正在切换系统时区':'请在系统弹窗中确认时区变更'):feedback || (g.failed?'查询失败，稍后重试':g.enabled && g.notice && online?'出口已变化，请核对地区':g.auto?'跟随出口调整系统时区':'时区跟随已关闭');
         place('status',90,22,width-187,30);place('hint',90,54,width-185,20);
         title(ui.refresh,detail?'返回':'刷新',muted);ui.refresh.tag=detail?10:5;
         symbol('refreshIcon',detail?'arrow.left':'arrow.clockwise',muted);
         place('refreshIcon',width-89,41,16,17);place('refresh',width-73,30,54,40);
         var row=(height-172)/(detail?4:5), green=color(12,122,73);
         place('card',20,94,width-40,height-172);
-        var ok=!chosen && report.indexOf('已检查的应用规则未发现缺项')>=0;
+        var ok=!chosen && ruleSnapshot.indexOf('已检查的应用规则未发现缺项')>=0;
+        var needRead=detail && ruleSnapshot.indexOf('未读到')>=0;
         var wait=lang && langMessage.indexOf('请按 ⌘Q')===0;
         var language=wait?'请 ⌘Q 退出':langMessage==='等待核验出口'?'等待出口':
             langMessage.indexOf('稍后重试')>=0?'稍后重试':followLang?
@@ -1141,7 +1325,7 @@ function run(argv) {
         var fields=detail?[
             ['wifi','HTTP 代理',s.http?'8118 可连接':'请启动 MonoCloud',s.http?green:amber],
             ['network','SOCKS 代理',s.socks?'8119 可连接':'检查 8119 端口',s.socks?green:amber],
-            ['globe','应用规则',ok?'配置未见缺项':chosen?'手选配置，见完整检查':'请查看完整检查',ok?green:amber],
+            ['globe','应用规则',needRead?'':ok?'配置未见缺项':chosen?'手选快照': '请查看完整检查',ok?green:chosen?muted:amber],
             ['shield','Chrome 保护',finding(),finding()==='本机检测通过'?green:state==='pending'||state==='missing'?muted:amber]
         ]:[['globe','ChatGPT 出口',region,g.failed?amber:g.value&&!job?green:muted],
             ['clock','当前时区',zone,ink],
@@ -1176,6 +1360,7 @@ function run(argv) {
         place('purity',width-120,94+row*4.5-18,86,36,!detail);
         ui.purity.enabled=!scoreJob;
         place('detail',85,height-59,110,40,!detail);
+        place('allowRules',width-151,center-18,118,36,needRead);
         place('technical',14,height-59,90,40,detail);
         place('recheck',105,height-59,90,40,detail);
         ui.recheck.enabled=!browser;
@@ -1210,6 +1395,7 @@ function run(argv) {
     button('purity',19,'查询',teal);ui.purity.setAccessibilityLabel('查询 IP纯净度');
     button('once',3,'切换一次',teal);
     button('detail',10,'连接诊断',muted);
+    button('allowRules',22,'允许读取  ›',teal);
     button('technical',13,'完整检查',muted);button('recheck',18,'重新检测',muted);
     shortcuts.forEach(function(pair){ button('shortcut'+pair[0],pair[0],pair[1],teal); });
     ui.shortcut14.setAccessibilityLabel('网页语言跟随设置');
@@ -1217,11 +1403,15 @@ function run(argv) {
     tile('copyBG',mint,10);button('copy',11,'复制诊断信息',teal);
     ui.copy.image=$.NSImage.imageWithSystemSymbolNameAccessibilityDescription('doc.on.doc','');
     ui.copy.imagePosition=2;ui.copy.imageHugsTitle=true;
-    window.delegate=delegate;
+    window.delegate=delegate;app.delegate=delegate;
     window.center;
     if(!testing) {
         window.makeKeyAndOrderFront(null);
         if(argv[0]!=='--smoke') app.activateIgnoringOtherApps(true);
+    }
+    if(!argv.length) {
+        try {beginStartup(startupOptions());}
+        catch (_) {feedback='启动偏好无法读取，请检查设置';}
     }
     watch();
     tick();

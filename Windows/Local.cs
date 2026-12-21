@@ -145,6 +145,7 @@ public static class Local
         var psi = SystemTool("curl.exe","-q","-fs","--proxy","http://127.0.0.1:7078",
             "--noproxy","","--proto","=https","--max-time",seconds.ToString(System.Globalization.CultureInfo.InvariantCulture),"--max-filesize","32768",
             "--write-out","\n%{http_code}","--config","-");
+        psi.StandardOutputEncoding = System.Text.Encoding.UTF8;
         foreach (var key in psi.Environment.Keys.ToArray())
             if (key.EndsWith("proxy",StringComparison.OrdinalIgnoreCase) || key is "SSLKEYLOGFILE" or "CURL_CA_BUNDLE")
                 psi.Environment.Remove(key);
