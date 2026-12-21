@@ -1,0 +1,9 @@
+/.tmp/
+/dist/
+/archive/
+/Rules/
+/DELIVERY.md
+/ACCEPTANCE_*.md
+.DS_Store
+**/bin/
+**/obj/

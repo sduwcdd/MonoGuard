@@ -1,0 +1,4 @@
+#!/bin/sh
+MONOGUARD_BUNDLE=$(cd -P "${0%/*}/../.." && pwd) || exit 1
+export MONOGUARD_BUNDLE
+exec /usr/bin/osascript -l JavaScript "${0%/*}/../Resources/MonoGuard.js" "$@"

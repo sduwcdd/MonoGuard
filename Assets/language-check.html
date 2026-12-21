@@ -1,0 +1,12 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>MonoGuard · 网页语言</title>
+<style>body{font:17px/1.8 system-ui;max-width:38em;margin:10vh auto;padding:1em;color:#142a34}strong{color:#006f66}</style>
+<h2>这个浏览器向网页提供的语言</h2>
+<p>首选语言　<strong id="primary"></strong><br>语言列表　<span id="languages"></span></p>
+<p id="result"></p><p>本页仅读取当前浏览器的网页语言，不发起网络请求。网站可能单独保存语言选择，浏览器界面语言也可以与网页不同。</p>
+<script>
+document.getElementById('primary').textContent=navigator.language;
+document.getElementById('languages').textContent=navigator.languages.join('、');
+document.getElementById('result').textContent=navigator.language==='en-US'?'当前网页首选美式英语。':'如果你刚启用英语优先，请确认所选配置，并等待写入完成后重新打开浏览器。';
+</script></html>
