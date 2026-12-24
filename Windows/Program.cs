@@ -107,6 +107,13 @@ internal sealed partial class Dashboard : Form
         history.Enqueue(result);
     }
 
+    void Fault(string reason)
+    {
+        Note(reason);
+        if(!test) Local.LogFault(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MonoGuard"),
+            guard.State,reason);
+    }
+
     string Diagnostics()
     {
         var s=snapshot!;
@@ -172,7 +179,7 @@ Edge  {BrowserCheck.Evidence(browsers.Edge)}
         detail.Click+=(_,_)=>Page(true);
         refresh.Click+=(_,_)=>{
             if(details) { Page(false);return; }
-            Reset();Note("已刷新本机状态");Tick(true);
+            guard.ResetRetry();Reset();Note("已刷新本机状态");Tick(true);
         };
         HandleCreated+=(_,_)=>{
             float d=DeviceDpi/96f;
@@ -196,6 +203,7 @@ Edge  {BrowserCheck.Evidence(browsers.Edge)}
         auto.Click += (_,_) => {
             if (!guard.Auto && !Confirm("开启出口检测并允许改变整机时区？出口地址将交给 IPinfo。系统代理持续关闭将恢复上海，端口失联时保持原时区。仅本次运行有效。")) return;
             guard.Auto = !guard.Auto;
+            guard.ResetRetry();
             Note(guard.Auto?"已开启自动跟随":"已停止自动跟随");
             if (guard.Auto) querying = true;
             Reset();
@@ -245,9 +253,8 @@ Edge  {BrowserCheck.Evidence(browsers.Edge)}
                 return;
             }
             if(language==null || test) return;
-            followLanguage=false;
             CheckLanguage(true);
-            if(language!=null && !Confirm("浏览器仍运行，暂未恢复网页语言。退出后可在下次打开“网页语言跟随”时手动恢复。确认退出？")) e.Cancel=true;
+            if(language!=null && (waitingForBrowser || languageMessage.Contains("失败")) && !Confirm("暂未恢复网页语言。退出后可在下次打开“网页语言跟随”时手动恢复。确认退出？")) e.Cancel=true;
         };
         FormClosed+=(_,_)=>{
             DisposeTray();
@@ -281,6 +288,7 @@ Edge  {BrowserCheck.Evidence(browsers.Edge)}
         if(language!=null && languageMessage.Contains("退出浏览器")) hint=languageMessage;
         if(banner.Length>0) hint=banner;
         if(failed) hint="查询失败，稍后重试";
+        if(guard.Auto && guard.RetryHint.Length>0) hint=guard.RetryHint;
         var exit=guard.Result;
         exitText=!querying?"未检测":s.State!=Link.Online?"已暂停":pending!=null?"检测中…":failed?"暂不可用":exit==null?"等待检测":ExitRegion(exit);
         zoneText=s.Zone switch {
@@ -358,6 +366,13 @@ Edge  {BrowserCheck.Evidence(browsers.Edge)}
                 purity.TestClick();
                 if(purityText!="45 / 100" || Diagnostics().Contains("1.1.1.1")) throw new InvalidOperationException("manual score");
                 RenderStatus();Capture("active");
+                ReportWrite("Eastern Standard Time","时区读回不一致");
+                RenderStatus();
+                if(!guard.Auto || !querying || auto.Text!="已开启" || !hint.Contains("重试"))
+                    throw new InvalidOperationException("follow disabled by failed readback");
+                ReportWrite("Eastern Standard Time",null);
+                if(guard.RetryHint.Length!=0) throw new InvalidOperationException("retry not cleared");
+                banner="";
                 var v6=System.Net.IPAddress.Parse("2606:4700::1111");
                 guard.Finish(guard.Begin(Now),guard.Result! with { Address=v6 },Now);
                 purity.TestClick();
@@ -415,13 +430,18 @@ Edge  {BrowserCheck.Evidence(browsers.Edge)}
 
     void Write(string zoneId)
     {
-        try
-        {
-            if (Local.Apply(zoneId)) { banner="系统时区已更新";Note(banner); return; }
-        }
-        catch { }
-        guard.Auto = false;
-        banner="切换失败，跟随已停"; Note("时区写入或核验失败，请检查权限和系统自动时区");
+        string? failure;
+        try { failure=Local.Apply(zoneId); }
+        catch { failure="时区命令或核验异常"; }
+        ReportWrite(zoneId,failure);
+    }
+
+    void ReportWrite(string zoneId,string? failure)
+    {
+        if(failure==null) { guard.ResetRetry();banner="系统时区已更新";Note(banner);return; }
+        if(guard.Auto) guard.WriteFailed(zoneId,Now);
+        banner=guard.Auto?"":"切换失败，请检查权限";
+        Fault(failure+" · "+(guard.Auto?guard.RetryHint:banner));
     }
 
     void Tick(bool force)
@@ -445,11 +465,12 @@ Edge  {BrowserCheck.Evidence(browsers.Edge)}
         if (force || Now >= nextAudit)
         {
             if(history.Count==0) Note("本机检查完成");
-            report=Audit.Report().ReplaceLineEndings("\r\n");
+            try { report=Audit.Report().ReplaceLineEndings("\r\n"); }
+            catch { report="本机诊断失败，稍后重试";Fault(report); }
             nextAudit=Now+60000;
         }
         if (querying && s.State == Link.Online && pending == null && Now >= guard.Next) activeQuery=Query();
-        if (guard.Target(Now) is string id && s.Zone != id && s.Zone != "未知")
+        if (guard.Target(Now) is string id && guard.CanWrite(id,s.Zone,Now))
         {
             if (Local.Read().State != s.State || watch.Changed() || guard.Target(Now) != id) { Reset(); nextLocal=0; return; }
             Write(id);
@@ -564,7 +585,8 @@ Edge  {BrowserCheck.Evidence(browsers.Edge)}
         else if (guard.Finish(token,value,Now))
         {
             if(scoreIp!=null && !scoreIp.Equals(value?.Address)) ClearPurity();
-            failed = value == null;Note(failed?"出口查询失败":"出口已核验");
+            failed = value == null;
+            if(failed) Fault("出口查询失败"); else Note("出口已核验");
         }
         nextLocal = 0;
     }

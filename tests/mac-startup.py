@@ -21,6 +21,12 @@ for old,new in [
 harness=r"""
         function check(ok,msg){if(!ok) throw Error(msg);}
         root=argv[1]+'/';defaultsFile=root+'Application Support/MonoGuard/startup.json';
+        var savedArgs=argv;
+        argv=[];
+        try { fault('时区读回不一致');fault('出口查询失败'); }
+        finally { argv=savedArgs; }
+        var logText=decode(fm.contentsAtPath(root+'Application Support/MonoGuard/follow.log'));
+        check(logText.indexOf('时区读回不一致')>=0 && logText.indexOf('出口查询失败')>=0,'fault log');
         beginStartup(startupOptions());
         check(!g.enabled && !g.auto && !lang,'read only');
         local=function(){return {proxy:'test',link:'online',zone:'Asia/Shanghai'};};
@@ -93,7 +99,16 @@ harness=r"""
         apply(g.value.zone,false);
         check(checked && write.silent,'no prompt');
         write.p.task.waitUntilExit;finishWrite();
-        check(!g.auto && !write && feedback.indexOf('授权')>=0,'fail closed');
+        check(g.auto && !write && feedback.indexOf('授权')>=0,'fail closed');
+        check(retry && !retry.manual && retry.count===1 && retry.at>now(),'silent retry');
+        next=0;tick();check(!write,'early retry');
+        retry.at=next=0;tick();check(write && write.silent,'second attempt');
+        write.p.task.waitUntilExit;finishWrite();
+        check(retry.count===2 && retry.at-now()>55,'backoff');
+        retry.at=next=0;tick();write.p.task.waitUntilExit;finishWrite();
+        check(retry.at===Infinity && g.auto && g.enabled,'retry cap');
+        local=function(){return {proxy:'test',link:'online',zone:'America/New_York'};};
+        next=0;tick();check(!retry && !write && g.auto,'late recovery');
         launch=orig;g.auto=true;
         window.alphaValue=0;
         window.orderBack(null);

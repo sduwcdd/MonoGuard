@@ -126,8 +126,37 @@ public class Guard
     internal IPAddress? CurrentAddress(long now) =>
         State==Link.Online && now<Next ? Result?.Address : null;
 
+    public bool OffConfirmed(long now) => State==Link.Off && offSince>=0 && now-offSince>=30000;
+
+    string? failedZone;
+    int attempts;
+    long retryAt;
+    internal string RetryHint { get; private set; } = "";
+
+    internal void ResetRetry()
+    {
+        failedZone=null;
+        attempts=0;
+        retryAt=0;
+        RetryHint="";
+    }
+
+    // Invalidating an exit probe must not restart the write budget.
+    internal bool CanWrite(string target,string current,long now)
+    {
+        if(target!=failedZone || target==current) ResetRetry();
+        return Auto && target!=current && current!="未知" && now>=retryAt;
+    }
+
+    internal void WriteFailed(string target,long now)
+    {
+        failedZone=target;
+        retryAt=++attempts>=3 ? long.MaxValue : now+30000*attempts;
+        RetryHint=attempts>=3?"时区未生效，检查权限后刷新":"时区未生效，稍后重试";
+    }
+
     public string? Target(long now) =>
         !Auto ? null :
-        State == Link.Off && offSince >= 0 && now - offSince >= 5000 ? Home :
+        OffConfirmed(now) ? Home :
         State == Link.Online && now < Next ? Result?.WindowsZone : null;
 }

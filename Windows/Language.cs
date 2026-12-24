@@ -223,13 +223,14 @@ internal sealed partial class Dashboard
 {
     Language? language;
     Language.Original? approvedAccount;
-    bool followLanguage,waitingForBrowser;
+    bool followLanguage,waitingForBrowser,languagePaused;
     string languageMessage="未开启";
     void CheckLanguage(bool stopping=false)
     {
         waitingForBrowser=false;
         if(language==null || test) return;
-        bool off=!followLanguage || stopping || !querying || guard.State==Link.Off;
+        if(languagePaused && followLanguage && querying && !stopping) return;
+        bool off=!followLanguage || stopping || !querying || guard.OffConfirmed(Now);
         if(!off && (guard.State!=Link.Online || guard.Result==null || Now>=guard.Next)) return;
         bool useUS=!off && guard.Result?.Country=="US";
         string message;
@@ -255,11 +256,17 @@ internal sealed partial class Dashboard
                 Language.Result.Restored=>"已恢复原网页语言",
                 _=>followLanguage?"跟随中，保留原偏好":"未开启"
             };
-            if(result is Language.Result.Manual or Language.Result.Consent || (!followLanguage && result!=Language.Result.Wait))
-            { followLanguage=false;language=null;approvedAccount=null; }
+            languagePaused=result is Language.Result.Manual or Language.Result.Consent;
+            if(!followLanguage && result!=Language.Result.Wait)
+            { language=null;approvedAccount=null;languagePaused=false; }
         }
-        catch { message="语言操作失败，请检查备份";followLanguage=false;language=null; }
-        if(message!=languageMessage) { languageMessage=message;Note("网页语言 · "+message); }
+        catch { message="语言操作失败，稍后重试"; }
+        if(message!=languageMessage)
+        {
+            languageMessage=message;
+            if(languagePaused || message.Contains("失败")) Fault("网页语言 · "+message);
+            else Note("网页语言 · "+message);
+        }
     }
 
     void LanguageDialog()
@@ -329,6 +336,7 @@ internal sealed partial class Dashboard
                 if(on && !querying) {querying=true;Reset();}
                 language=chosen;
                 followLanguage=on;
+                languagePaused=false;
                 Tick(true);
                 statusLabel.Text=languageMessage=(language!=null && on && guard.Result==null?"等待核验出口":languageMessage);
                 box.Enabled=language==null;

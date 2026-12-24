@@ -118,7 +118,12 @@ assert(g.notice.includes('出口变化') && !g.notice.includes('1.1.1.1'));
 g.observe('off',65);
 assert.equal(g.target(69),null);
 g.observe('off',70);
-assert.equal(g.target(70),'Asia/Shanghai');
+assert.equal(g.target(70),null);
+assert(!g.offConfirmed(94));
+g.observe('off',95);
+assert.equal(g.target(95),'Asia/Shanghai');
+g.observe('lost',96);
+assert(!g.offConfirmed(200));
 g.observe('unknown',71);
 assert.equal(g.target(80),null);
 const profile={proxyConfigs:[{id:1,type:'SOCKS5',host:'127.0.0.1',port:8119}],

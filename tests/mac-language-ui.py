@@ -71,7 +71,11 @@ harness = r"""
         click(1001,1);
         check(lang.name==='Profile 1' && !fm.fileExistsAtPath(lang.backup) && langMessage.indexOf('⌘Q')>=0,'pending quit');
         var path=lang.path,backup=lang.backup;
+        var realLanguage=setLanguages;
+        setLanguages=function(){throw Error('temporary read failure');};
         busy=false;tick();
+        check(lang && followLang && g.auto && g.enabled && !langPaused && !fm.fileExistsAtPath(backup),'transient failure');
+        setLanguages=realLanguage;next=0;tick();
         check(fm.fileExistsAtPath(backup) && decode(fm.contentsAtPath(path)).indexOf('en-US')>=0,'apply');
         busy=true;click(1002,0);
         check(count===1 && lang && !followLang && fm.fileExistsAtPath(backup),'pending restore');

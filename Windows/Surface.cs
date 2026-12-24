@@ -213,8 +213,8 @@ internal sealed partial class Dashboard
             Row(1,"clock","当前时区",zoneText,Ink,true);
             Row(2,"refresh","时区自动跟随","",Ink);
             bool waiting=language!=null && (!followLanguage || waitingForBrowser);
-            Row(3,"language","网页语言跟随",waiting?"待退出浏览器":followLanguage?"已开启":"已关闭",
-                waiting?Amber:followLanguage?Green:Muted,true);
+            Row(3,"language","网页语言跟随",languagePaused?"需确认":waiting?"待退出浏览器":followLanguage?"已开启":"已关闭",
+                languagePaused || waiting?Amber:followLanguage?Green:Muted,true);
             Row(4,"pulse","IP纯净度",purityText,purityText.EndsWith("100")?Teal:Muted,true);
         }
     }

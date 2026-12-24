@@ -170,15 +170,29 @@ public static class Local
         finally { if (!p.HasExited) p.Kill(); }
     }
 
-    internal static bool Apply(string id)
+    internal static void LogFault(string folder,Link link,string reason)
+    {
+        try
+        {
+            Directory.CreateDirectory(folder);
+            string path=Path.Combine(folder,"follow.log");
+            var log=new FileInfo(path);
+            if(log.Exists && log.Length>=65536) log.MoveTo(path+".1",true);
+            File.AppendAllText(path,$"{DateTimeOffset.UtcNow:O} {link} {reason}\n");
+        }
+        catch { } // Diagnostic storage must never disable monitoring.
+    }
+
+    internal static string? Apply(string id)
     {
         using var p = Process.Start(SystemTool("tzutil.exe","/s",id))!;
         if (!p.WaitForExit(5000))
         {
             if (!p.HasExited) p.Kill();
-            return false;
+            return "时区命令超时";
         }
         TimeZoneInfo.ClearCachedData();
-        return p.ExitCode == 0 && Read().Zone == id;
+        if(p.ExitCode!=0) return "时区命令失败，退出码 "+p.ExitCode;
+        return Read().Zone==id ? null : "时区读回不一致";
     }
 }

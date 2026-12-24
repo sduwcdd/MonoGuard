@@ -31,6 +31,7 @@ harness = r"""
         }
         function check(pass,msg){ if(!pass) throw Error(msg+' requests='+requests+' '+feedback); }
         function start() {
+            if(g.auto) { g.enabled=false;ui.auto.performClick(null); }
             seed();
             ui.auto.performClick(null);
             check(g.auto && write && !write.revoked && !ui.shortcut4.enabled,'toggle');
@@ -51,11 +52,11 @@ harness = r"""
             zone=targetZone;complete();
             check(g.auto && requests===1 && last.zone===targetZone,'accepted');
             zone='Asia/Shanghai';next=0;tick();
-            check(!g.auto && requests===1,'system rollback');
+            check(g.auto && g.enabled && requests===1,'system rollback');
             start();complete();
-            check(!g.auto && requests===2,'failed readback');
+            check(g.auto && requests===2,'failed readback');
             start();snapshotProxy+='\n';event=true;tick();
-            check(write && write.revoked && !g.auto && !fm.fileExistsAtPath(write.dir),'network change');
+            check(write && write.revoked && g.auto && !fm.fileExistsAtPath(write.dir),'network change');
             ui.refresh.performClick(null);
             check(requests===3,'re-prompt after cancel');
             seed();complete();
@@ -65,17 +66,23 @@ harness = r"""
             check(g.auto && feedback==='系统时区已更新','late success');
             zone='Asia/Shanghai';next=0;tick();
             start();write.expiry=now()-9;tick();
-            check(write && write.revoked && !g.auto,'expired');
+            check(write && write.revoked && g.auto,'expired');
             seed();complete();
             start();ui.auto.performClick(null);
             check(write && write.revoked && !g.auto,'disable');
             seed();complete();
             start();complete('ERR:41');
-            check(requests===7 && !g.auto && feedback==='代理状态已变化','proxy guard');
+            check(requests===7 && g.auto && feedback.indexOf('代理状态已变化')===0,'proxy guard');
             start();complete('ERR:-128');
-            check(requests===8 && !g.auto && feedback==='已取消系统授权','denied');
+            check(requests===8 && g.auto && feedback.indexOf('已取消系统授权')===0,'denied');
             start();complete('ERR:47');
-            check(requests===9 && !g.auto && feedback==='时区未生效，请检查自动设置','late timezone');
+            check(requests===9 && g.auto && feedback.indexOf('时区未生效，请检查自动设置')===0,'late timezone');
+            for(var k=0;k<5;k++){next=0;tick();}
+            check(g.auto && g.enabled && requests===9 && !write,'no repeat dialog');
+            nextAudit=next=0;
+            diagnostics=function(){throw Error('temporary audit');};
+            tick();
+            check(g.auto && g.enabled && !write && requests===9,'audit isolated');
             return 'Native toggle, refresh, duplicate notification, confirmation, drift, rejection, network change, timeout and disable passed';
         } finally {
             if(write) { optional('/bin/rmdir',[write.dir]); if(running(write.p)) write.p.task.terminate; }
