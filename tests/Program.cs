@@ -141,6 +141,15 @@ foreach(var n in new[]{0,45,100,101,-1})
 }
 foreach(var invalid in new[]{"<svg aria-label=\"8.8.8.8: 33/100\">","<html>90/100</html>","<svg aria-label=\"1.1.1.1: -/100\">"})
     Check(await Probe.Badge(sampleIp,_=>Task.FromResult(invalid))==null);
+foreach(var title in new[]{"1.1.1.1 IP查询：质量评分 65/100 · 测试 | IPRisk","8.8.8.8 IP查询：质量评分 65/100 · 测试 | IPRisk","1.1.1.1 IP查询：质量评分 101/100 · 测试 | IPRisk","检测中"})
+{
+    int reportCalls=0;
+    var score=await Probe.Badge(sampleIp,url=>{
+        Check(url==(++reportCalls==1?"https://iprisk.top/badge/1.1.1.1":"https://iprisk.top/ip/1.1.1.1?lang=zh"));
+        return Task.FromResult(reportCalls==1?"<svg role=\"img\"><title>1.1.1.1 — 检测中…</title></svg>":$"<title>{title}</title>");
+    });
+    Check(reportCalls==2 && score==(title.StartsWith("1.1.1.1 IP查询：质量评分 65/")?65:null));
+}
 foreach(var rejected in new[]{"127.0.0.1","2606:4700::1111"})
     try { await Probe.Badge(IPAddress.Parse(rejected),_=>throw new Exception("unexpected request"));Check(false); }
     catch(InvalidDataException) {Check(true);}
@@ -279,6 +288,21 @@ Check(!AppAudit.Dedicated("chrome.exe") && !AppAudit.Dedicated("node.exe"));
 Check(!typeof(Dashboard).Assembly.GetManifestResourceNames().Contains("MonoGuardLock.exe"));
 Check(typeof(Dashboard).Assembly.GetType("MonoGuard.RunningApp")==null);
 Check(!AppAudit.Summary().Contains("系统过滤"));
+var others=new Language(Path.Combine(temp,"other"),Path.Combine(temp,"other.json"),"test","test2");
+var selected=new Dictionary<Language,Language.Original?> { [lang]=null,[others]=null };
+var paused=new HashSet<Language>();
+File.WriteAllText(lang.Preferences,fixture);
+File.WriteAllText(others.Preferences,"{}");
+var batch=Language.UpdateAll(selected,paused,true,false,()=>false);
+Check(batch[lang]==Language.Result.Applied && batch[others]==Language.Result.Failed);
+File.WriteAllText(others.Preferences,fixture.Replace("zh-CN","fr-FR"));
+batch=Language.UpdateAll(selected,paused,true,false,()=>false);
+Check(batch[others]==Language.Result.Applied && File.Exists(lang.Backup) && File.Exists(others.Backup));
+batch=Language.UpdateAll(selected,paused,false,true,()=>false);
+Check(batch.Values.All(v=>v==Language.Result.Restored) && !File.Exists(lang.Backup) && !File.Exists(others.Backup));
+Check(File.ReadAllText(lang.Preferences).Contains("zh-CN") && File.ReadAllText(others.Preferences).Contains("fr-FR"));
+File.Delete(lang.Preferences);
+File.Delete(others.Preferences);
 Directory.Delete(temp);
 const string policies="Chrome    WebRtcIPHandling  已设限制\nEdge    WebRtcLocalhostIpHandling  已设限制\nEdge    WebRtcIPHandlingUrl  已设限制";
 const string ready=policies+"\nmsedge.exe    TCP 未要求    UDP 阻断";

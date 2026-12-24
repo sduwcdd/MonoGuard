@@ -56,6 +56,17 @@ harness = r"""
         g.value.ip='8.8.8.8';
         complete();
         if(urls.length!==1 || purityText!=='请重新查询') throw Error('address change');
+        g.value.ip='9.9.9.9';
+        urls=[];
+        fetch=function(url) {
+            urls.push(url);
+            if(url==='https://iprisk.top/badge/9.9.9.9')
+                return launch('/usr/bin/printf',['<svg role="img"><title>9.9.9.9 — 检测中…</title></svg>\\n200']);
+            if(url==='https://iprisk.top/ip/9.9.9.9?lang=zh') return realFetch(url);
+            throw Error('unexpected request');
+        };
+        ui.purity.performClick(null);complete();
+        if(urls.length!==2 || !/^\d+ \/ 100$/.test(purityText)) throw Error('report fallback '+purityText);
         g.enabled=g.auto=false;
         cancel();
         if(scoreJob || scoreIp || purityText!=='未查询') throw Error('stale');

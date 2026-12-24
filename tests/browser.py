@@ -42,7 +42,7 @@ with ThreadingHTTPServer(('127.0.0.1',0),Handler) as server,socket.socket() as c
     Thread(target=server.serve_forever,daemon=True).start()
     browsers=[Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")] if mac else [Path(os.environ["ProgramFiles"])/"Google/Chrome/Application/chrome.exe",
                 Path(os.environ["ProgramFiles(x86)"])/"Microsoft/Edge/Application/msedge.exe"]
-    cases=[(b,s) for b in browsers for s in (['selected','selected-account','legacy'] if mac else ['legacy'])]
+    cases=[(b,s) for b in browsers for s in (['selected','selected-account','legacy'] if mac or b.name=='chrome.exe' else ['legacy'])]
     for exe,case in cases:
         if not exe.exists():
             if mac: raise FileNotFoundError(exe)

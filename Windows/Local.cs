@@ -140,10 +140,10 @@ public static class Local
     }
 
     // Keep the lookup address out of process listings and curl diagnostics.
-    public static ProcessStartInfo Curl(int seconds=7)
+    public static ProcessStartInfo Curl(int seconds=7,bool report=false)
     {
         var psi = SystemTool("curl.exe","-q","-fs","--proxy","http://127.0.0.1:7078",
-            "--noproxy","","--proto","=https","--max-time",seconds.ToString(System.Globalization.CultureInfo.InvariantCulture),"--max-filesize","32768",
+            "--noproxy","","--proto","=https","--max-time",seconds.ToString(System.Globalization.CultureInfo.InvariantCulture),"--max-filesize",report?"524288":"32768",
             "--write-out","\n%{http_code}","--config","-");
         psi.StandardOutputEncoding = System.Text.Encoding.UTF8;
         foreach (var key in psi.Environment.Keys.ToArray())
@@ -155,7 +155,7 @@ public static class Local
     public static async Task<string> Fetch(string url,CancellationToken token,int seconds=7)
     {
         token.ThrowIfCancellationRequested();
-        using var p = Process.Start(Curl(seconds))!;
+        using var p = Process.Start(Curl(seconds,url.StartsWith("https://iprisk.top/ip/",StringComparison.Ordinal)))!;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(seconds*1000+2500);
         try

@@ -123,7 +123,7 @@ MonoGuard {Release.Current}  ·  Windows {Environment.OSVersion.Version.Build}  
 时区  {zoneText}
 {s.Status}    {s.Health.Replace("127.0.0.1:","端口 ")}
 出口检测  {(failed?"查询失败":!querying?"未开启":guard.Result==null?"等待核验":"已核验地区")}    自动跟随  {(guard.Auto?"开":"关")}
-网页语言  {language?.Title}  {languageMessage}
+网页语言  {selectedLanguages.Count} 份配置  {languageMessage}
 代理变化监视  {(watch.Enabled?"事件与轮询":"仅轮询")}
 近期记录  {string.Join(" / ",history)}
 隔离浏览器检查 · 只测本机 WebRTC，不代表实际公网流量
@@ -502,7 +502,7 @@ Edge  {BrowserCheck.Evidence(browsers.Edge)}
     async Task QueryPurity()
     {
         if(scoreJob!=null) return;
-        if(!test && !purityConsent && !Confirm("查询 ChatGPT 出口的 IPRisk 公开评分，结果可能有缓存。若出口是 IPv6，将经同一代理获取 IPinfo 看到的 IPv4 并提交给 IPRisk，标注为 IPv4，可能走不同线路。仅手动查询，本次运行不再询问。继续？")) return;
+        if(!test && !purityConsent && !Confirm("查询 ChatGPT 出口的 IPRisk 公开评分，徽章检测中时会再核对同一地址的公开报告，结果可能有缓存。若出口是 IPv6，将经同一代理获取 IPinfo 看到的 IPv4 并提交给 IPRisk，标注为 IPv4，可能走不同线路。仅手动查询，本次运行不再询问。继续？")) return;
         purityConsent=true;
         ClearPurity();
         if(!test && Local.Read().State!=Link.Online) { purityText="请连接代理";return; }
@@ -555,8 +555,8 @@ Edge  {BrowserCheck.Evidence(browsers.Edge)}
             var ip=await Probe.ScoreAddress(scoreIp,Fetch);
             if(!Current()) return;
             bool alternate=!ip.Equals(scoreIp);
-            int? score=await Probe.Badge(ip,Fetch);
-            if(Current()) purityText=score.HasValue?(alternate?$"IPv4 {score}/100":$"{score} / 100"):"暂无评分";
+            int? score=await Probe.Badge(ip,url=>Current()?Fetch(url):throw new OperationCanceledException());
+            if(Current()) purityText=score.HasValue?(alternate?$"IPv4 {score}/100":$"{score} / 100"):"报告未就绪";
         }
         catch { if(Current()) purityText="查询失败"; }
         finally

@@ -66,7 +66,21 @@ internal sealed record Language(string Preferences,string Backup,string ProcessN
         return all.Length>0;
     }
 
-    internal enum Result { Wait, Applied, Configured, Restored, Manual, Original, Consent }
+    internal enum Result { Wait, Applied, Configured, Restored, Manual, Original, Consent, Failed }
+
+    internal static Dictionary<Language,Result> UpdateAll(Dictionary<Language,Original?> selected,
+        HashSet<Language> paused,bool useUS,bool restore,Func<bool> blocked)
+    {
+        var results=new Dictionary<Language,Result>();
+        foreach(var (profile,approval) in selected)
+        {
+            if(!restore && paused.Contains(profile)) { results[profile]=Result.Manual;continue; }
+            try { results[profile]=profile.Update(useUS,blocked,approval); }
+            catch { results[profile]=Result.Failed; }
+            if(results[profile] is Result.Manual or Result.Consent) paused.Add(profile);
+        }
+        return results;
+    }
     // Accept and Selected stay at the top level so 0.4.2 backups can be upgraded.
     sealed record Saved(string? Accept,string? Selected,Original? Account=null);
     sealed record Layer(int Start,int End,JsonObject Fields)
@@ -221,46 +235,43 @@ internal sealed record Language(string Preferences,string Backup,string ProcessN
 
 internal sealed partial class Dashboard
 {
-    Language? language;
-    Language.Original? approvedAccount;
-    bool followLanguage,waitingForBrowser,languagePaused;
+    Dictionary<Language,Language.Original?> selectedLanguages=new();
+    readonly HashSet<Language> pausedLanguages=new();
+    Language? language=>selectedLanguages.Keys.FirstOrDefault();
+    bool languagePaused=>pausedLanguages.Count>0;
+    bool followLanguage,waitingForBrowser;
     string languageMessage="未开启";
     void CheckLanguage(bool stopping=false)
     {
         waitingForBrowser=false;
         if(language==null || test) return;
-        if(languagePaused && followLanguage && querying && !stopping) return;
+        var current=language;
         bool off=!followLanguage || stopping || !querying || guard.OffConfirmed(Now);
         if(!off && (guard.State!=Link.Online || guard.Result==null || Now>=guard.Next)) return;
         bool useUS=!off && guard.Result?.Country=="US";
-        string message;
-        try
+        int version=guard.Version;
+        bool Blocked()
         {
-            int version=guard.Version;
-            bool Blocked()
-            {
-                if(language.Running()) return true;
-                if(!useUS) return false;
-                if(version!=guard.Version || Now>=guard.Next || Local.Read().State!=Link.Online || watch.Changed())
-                { Reset();nextLocal=0;return true; }
-                return false;
-            }
-            var result=language.Update(useUS,Blocked,approvedAccount);
-            waitingForBrowser=result==Language.Result.Wait;
-            message=result switch {
-                Language.Result.Consent=>"账号语言需要确认，请重新点开启跟随",
-                Language.Result.Wait=>useUS?"等待退出浏览器，随后自动应用":"等待退出浏览器，随后恢复原语言",
-                Language.Result.Configured=>"偏好已匹配英语优先，请检测网页实际语言",
-                Language.Result.Manual=>"网页语言已变化，已暂停跟随并保留现值",
-                Language.Result.Applied=>"英语优先已写入，现在可打开浏览器",
-                Language.Result.Restored=>"已恢复原网页语言",
-                _=>followLanguage?"跟随中，保留原偏好":"未开启"
-            };
-            languagePaused=result is Language.Result.Manual or Language.Result.Consent;
-            if(!followLanguage && result!=Language.Result.Wait)
-            { language=null;approvedAccount=null;languagePaused=false; }
+            if(current.Running()) return true;
+            if(!useUS) return false;
+            if(version!=guard.Version || Now>=guard.Next || Local.Read().State!=Link.Online || watch.Changed())
+            { Reset();nextLocal=0;return true; }
+            return false;
         }
-        catch { message="语言操作失败，稍后重试"; }
+        var results=Language.UpdateAll(selectedLanguages,pausedLanguages,useUS,stopping || !followLanguage,Blocked);
+        waitingForBrowser=results.ContainsValue(Language.Result.Wait);
+        var problem=results.FirstOrDefault(x=>x.Value is Language.Result.Failed or Language.Result.Consent or Language.Result.Manual);
+        var message=problem.Key!=null ? problem.Key.Title+" · "+(problem.Value switch {
+            Language.Result.Failed=>"读写失败，稍后重试",
+            Language.Result.Consent=>"账号语言需要确认",
+            _=>"请核对偏好及授权"
+        }) : waitingForBrowser ? (useUS?"等待退出浏览器，随后自动应用":"等待退出浏览器，随后恢复原语言")
+            : results.Count+" 份配置 · "+(useUS?"英语优先已就绪":"已使用原网页语言");
+        if(!followLanguage && !waitingForBrowser && !results.ContainsValue(Language.Result.Failed))
+        {
+            selectedLanguages.Clear();
+            pausedLanguages.Clear();
+        }
         if(message!=languageMessage)
         {
             languageMessage=message;
@@ -277,7 +288,7 @@ internal sealed partial class Dashboard
         _=panel.Handle;
         float d=panel.DeviceDpi/96f;
         int Px(int v)=>(int)Math.Round(v*d);
-        panel.ClientSize=new Size(Px(440),Px(326));
+        panel.ClientSize=new Size(Px(440),Px(364));
         panel.Font=new Font(Font.FontFamily,Px(14),GraphicsUnit.Pixel);
         void Add(Control c,int x,int y,int w,int h)
         {
@@ -292,14 +303,17 @@ internal sealed partial class Dashboard
         var statusLabel=new Label {Text=languageMessage,ForeColor=Teal,TextAlign=ContentAlignment.MiddleLeft};
         Add(guide,22,20,396,80);
         Add(box,22,103,396,32);
-        Add(statusLabel,22,140,396,50);
-        Add(check,22,198,396,42);
-        Add(restore,22,260,192,42);
-        Add(enable,226,260,192,42);
+        var all=new CheckBox {Text="跟随所选浏览器的全部现有配置",ForeColor=Ink,
+            Checked=language==null || selectedLanguages.Count>1,Enabled=language==null};
+        Add(all,22,142,396,30);
+        Add(statusLabel,22,178,396,50);
+        Add(check,22,236,396,42);
+        Add(restore,22,298,192,42);
+        Add(enable,226,298,192,42);
         try
         {
             var profiles=test?new[]{new Language("","","chrome","Chrome · Profile 1")}:
-                language!=null?new[]{language}:Language.Profiles().OrderByDescending(x=>File.Exists(x.Backup))
+                language!=null?selectedLanguages.Keys.ToArray():Language.Profiles().OrderByDescending(x=>File.Exists(x.Backup))
                 .ThenByDescending(x=>x.Title=="Chrome · Profile 1").ToArray();
             foreach(var p in profiles) box.Items.Add(p.Title+(File.Exists(p.Backup)?" *":""));
             if(profiles.Length==0) { MessageBox.Show(this,"没有可用的 Chrome 或 Edge 配置。");return; }
@@ -326,17 +340,24 @@ internal sealed partial class Dashboard
                 var chosen=profiles[box.SelectedIndex];
                 if(on && !querying && MessageBox.Show(panel,"需要开启出口检测，仅经本机代理访问 ChatGPT 并将出口地址交给 IPinfo。是否继续？",
                     "网页语言",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
-                Language.Original? account;
-                try { account=on?chosen.AccountChange():null; }
-                catch { MessageBox.Show(panel,"无法读取网页语言，请先退出浏览器再重试。");return; }
-                if(account!=null && MessageBox.Show(panel,
-                    $"{chosen.Title} 另有账号网页语言，可能优先于本机设置。\n\n是否允许本次跟随同时调整这两处网页语言？美国出口时英语优先，停用后恢复原值。浏览器可能将语言同步到其他设备。不会更改登录信息或界面语言。",
-                    "确认账号网页语言",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
-                approvedAccount=account;
+                var targets=all.Checked?profiles.Where(p=>p.ProcessName==chosen.ProcessName).ToArray():new[]{chosen};
+                var approvals=new Dictionary<Language,Language.Original?>();
+                foreach(var p in targets)
+                {
+                    try { approvals[p]=on?p.AccountChange():null; }
+                    catch { MessageBox.Show(panel,p.Title+" 无法读取，请退出浏览器后重试，或取消全选。");return; }
+                }
+                bool account=approvals.Values.Any(v=>v!=null);
+                if((account || targets.Length>1) && MessageBox.Show(panel,
+                    (on?"开启跟随":"停止并恢复")+" · "+string.Join("、",targets.Select(p=>p.Title))+
+                    (account?"\n同时调整已有的账号网页语言，浏览器可能同步到其他设备。":"")+
+                    "\n每份配置单独备份和恢复。是否继续？","确认网页语言范围",MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
+                selectedLanguages=approvals;
+                pausedLanguages.Clear();
+                all.Enabled=false;
                 if(on && !querying) {querying=true;Reset();}
-                language=chosen;
                 followLanguage=on;
-                languagePaused=false;
                 Tick(true);
                 statusLabel.Text=languageMessage=(language!=null && on && guard.Result==null?"等待核验出口":languageMessage);
                 box.Enabled=language==null;

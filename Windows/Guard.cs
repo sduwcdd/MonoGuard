@@ -56,8 +56,14 @@ public static class Probe
         string svg=await fetch($"https://iprisk.top/badge/{ip}");
         // Read only the public badge's accessibility label. Never render remote SVG.
         var label=Regex.Match(svg,"^<svg(?=\\s)[^>]*?\\saria-label=\"([0-9.]+): (100|[1-9]?[0-9])/100\"[^>]*>");
-        if(!label.Success || label.Groups[1].Value!=ip.ToString()) return null;
-        return int.Parse(label.Groups[2].Value);
+        if(label.Success) return label.Groups[1].Value==ip.ToString()?int.Parse(label.Groups[2].Value):null;
+        if(!svg.StartsWith("<svg ",StringComparison.Ordinal) ||
+           !svg.Contains($"<title>{ip} — 检测中…</title>")) return null;
+        // The badge cache can lag behind the public report. Only accept its own title.
+        string html=await fetch($"https://iprisk.top/ip/{ip}?lang=zh");
+        var title=Regex.Match(html,@"<title>([^<]*)</title>");
+        var score=Regex.Match(title.Groups[1].Value,@"\A([0-9.]+) IP查询：质量评分 (100|[1-9]?[0-9])/100 · [^<>]*\| IPRisk\z");
+        return score.Success && score.Groups[1].Value==ip.ToString()?int.Parse(score.Groups[2].Value):null;
     }
 
     public static async Task<Exit> Detect(Func<string,Task<string>> fetch)

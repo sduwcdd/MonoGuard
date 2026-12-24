@@ -60,7 +60,7 @@ harness=r"""
         next=0;tick();next=0;tick();
         check(calls===1 && checks===1 && !scoreAtStart && !scoreJob && purityText==='45 / 100','startup runs once');
         clearPurity();purityConsent=false;startCheck=original;
-        var settings={version:1,follow:true,profile:{name:'Profile 1',browser:'Chrome'}};
+        var settings={version:1,follow:true,profile:{name:'Profile 1',browser:'Chrome',others:[{name:'Profile 3'}]}};
         saveStartup(settings);
         beginStartup(startupOptions());
         check(g.enabled && !g.auto && followLang && lang.path===root+'Application Support/Google/Chrome/Profile 1/Preferences','missing permission');
@@ -71,7 +71,7 @@ harness=r"""
         alert=function(text,confirm){if(confirm) prompts++;return !!confirm;};
         ui.settings.performClick(null);
         var savedStartup=startupOptions();
-        check(prompts===1 && savedStartup.follow && savedStartup.checks && savedStartup.profile.name==='Profile 1' &&
+        check(prompts===1 && savedStartup.follow && savedStartup.checks && savedStartup.profile.name==='Profile 1' && startupProfile(savedStartup.profile).others[0].name==='Profile 3' &&
             existingLogin(login)===bundle && fm.fileExistsAtPath(flag) && trayOnClose,'enable all');
         var bad=false;
         try {startupProfile({browser:'Chrome',name:'../Default'});} catch(e){bad=true;}

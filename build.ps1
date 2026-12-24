@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Set-Location $PSScriptRoot
-$out = "$PWD\dist\0.6.5"
+$out = "$PWD\dist\0.6.6"
 New-Item -ItemType Directory -Force .tmp,"$out\previews" | Out-Null
 $env:TEMP = $env:TMP = $env:DOTNET_CLI_HOME = "$PWD\.tmp"
 if (!$env:NUGET_PACKAGES) { $env:NUGET_PACKAGES = "$HOME\.nuget\packages" }

@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {zonePolicy,policyScript,accepted,macRelease,currentVersion,badgeScore,badgeUrl,chromeFinding,editLanguage,classify,address,trace,verify,Guard,curlArgs,auditProfile}=require('../Mac/MonoGuard.js');
+const {zonePolicy,policyScript,accepted,macRelease,currentVersion,badgeScore,badgeUrl,reportScore,chromeFinding,editLanguage,classify,address,trace,verify,Guard,curlArgs,auditProfile}=require('../Mac/MonoGuard.js');
 for(const x of ['1001',1001]) assert(accepted(x));
 for(const x of ['1000',1000,null,undefined,'1']) assert(!accepted(x));
 const zones=['America/New_York','Asia/Shanghai','GMT'];
@@ -36,6 +36,11 @@ for (const n of [-1,0,45,100,101]) {
     assert.equal(badgeScore('8.8.8.8',svg),null);
 }
 assert.equal(badgeScore('1.1.1.1','<html>45/100</html>'),null);
+const scorePage='<title>9.9.9.9 IP查询：质量评分 65/100 · 测试 | IPRisk</title>';
+assert.equal(reportScore('9.9.9.9',scorePage),65);
+assert.equal(reportScore('1.1.1.1',scorePage),null);
+assert.equal(reportScore('9.9.9.9',scorePage.replace('65','101')),null);
+assert.equal(reportScore('9.9.9.9','<title>检测中</title>'),null);
 const prefs='{"intl":{"accept_languages":"zh-CN","selected_languages":"zh-CN","app_locale":"zh"},"number":12345678901234567890}';
 const us=editLanguage(prefs,null,true);
 assert(us.text.includes('en-US,en,zh-CN,zh') && us.text.includes('12345678901234567890'));

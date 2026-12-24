@@ -12,14 +12,14 @@ for original, replacement in [
     ("            if(testing) return;\n            if(id===19)", "            if(id===19)"),
     ("if(!lang || testing) return;", "if(!lang) return;"),
     ("var base=ObjC.unwrap($.NSHomeDirectory())+'/Library/Application Support/';", "var base=argv[1]+'/';"),
-    ("var answer=Number(a.runModal);", "var answer=choose(select);"),
+    ("var answer=Number(a.runModal);", "all.state=useAll?1:0;var answer=choose(select);"),
     ("return Number(panel.runModal)===1?ObjC.unwrap(panel.URL.path):null;", "return selectFolder(panel);"),
 ]:
     assert source.count(original) == 1, original
     source = source.replace(original, replacement)
 
 harness = r"""
-        var busy=true, approve=false, reply=1001, index=1, count, failures=0, network=0, prompts=0;
+        var useAll=false,busy=true, approve=false, reply=1001, index=1, count, failures=0, network=0, prompts=0;
         var folder=argv[1]+'/Google/Chrome';
         var selectFolder=function(panel){
             check(panel.canChooseDirectories && !panel.canChooseFiles,'folder settings');
@@ -85,6 +85,15 @@ harness = r"""
         check(count===2 && followLang && g.auto,'reselect');
         click(1002,0);
         check(g.auto && !lang && !network && failures===1 && g.value===result,'off');
+        useAll=true;click(1001,0);
+        check(members(lang).length===2 && members(lang).every(function(p) {
+            return fm.fileExistsAtPath(p.backup) && decode(fm.contentsAtPath(p.path)).indexOf('en-US')>=0;
+        }),'apply both');
+        var saved=members(lang);
+        click(1002,0);
+        check(!lang && saved.every(function(p) {
+            return !fm.fileExistsAtPath(p.backup) && decode(fm.contentsAtPath(p.path)).indexOf('en-US')<0;
+        }),'restore both');
         return 'Mac language UI passed';
 """
 assert source.count('        preferences();') == 1
